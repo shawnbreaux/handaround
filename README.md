@@ -1,0 +1,141 @@
+# handaround
+
+**Your main AI hands parts of a job to the other AIs you already have, and checks what comes back.** handaround is one Python file. Claude Code (or you, or any program that can run a command) uses it to ask two helpers at the same time:
+
+- **Antigravity**, Google's online coding AI, for reviews, second opinions and research. It gets a cleaned copy of your project and can change nothing.
+- **A local model** in [Ollama](https://ollama.com), such as Qwen, DeepSeek, Gemma or Llama, for private or simple text. That text never leaves your computer.
+
+You need at least one of the two, not both.
+
+![A 48-second demonstration. One request is split between Antigravity and a local model, two private files are held back, both work side by side, and Claude checks their answers and drops a wrong one.](docs/handaround.gif)
+
+<sub>A demonstration. The project and the AIs' answers are made up and the waiting is shortened; what is held back, the job headings and the "Answered by" lines come from a run of the real script. Also as a [sharper MP4](docs/handaround.mp4).</sub>
+
+## Why another one
+
+There are bigger tools for this. handaround is for people who want these things more than a long list of features:
+
+- **Private files stay behind, by default.** Keys, password files and anything marked confidential never reach the online AI, and it tells you what it held back.
+- **A follow-up never changes hands.** A text you gave to the local model cannot reach the online one through a later question.
+- **It says when something went wrong.** A text that is too long is refused, not cut without a word. A helper that hangs is stopped. A helper that was refused a step but answered anyway gets a "check for gaps" note.
+- **Nothing runs in the background.** No server, no window, no account of its own, and nothing that fills your main AI's memory while you are not using it.
+- **One file, nothing to install with it.** It uses only what comes with Python.
+
+## What you need
+
+- **macOS or Linux** with Python 3.9 or later. Not Windows.
+- **At least one helper:**
+  - Google's [Antigravity command line](https://antigravity.google/docs/cli/headless/) (`agy`), signed in by you, or
+  - Ollama with a chat model, for example `ollama pull qwen3:8b`.
+- **For `--repo` and `--url`:** `git` and `curl`.
+
+## Set it up
+
+Download this repository, then in its folder:
+
+```bash
+mkdir -p ~/.local/bin && cp handaround ~/.local/bin/
+~/.local/bin/handaround setup
+```
+
+It makes a settings file and says which helpers it found. If you use Claude Code, one more command tells it what handaround is for. It adds a marked part to `~/.claude/CLAUDE.md`, after making a copy:
+
+```bash
+~/.local/bin/handaround setup --claude
+```
+
+Claude Code asks before it runs a new command. You can allow handaround there once you trust it.
+
+**To remove it:** run `handaround setup --undo`, then delete the script and the folder `~/.handaround`.
+
+## How to use it
+
+With Claude Code, just ask in your own words:
+
+> Review this project for bugs, and summarize my private notes file.
+
+> Have the local model sort this list.
+
+Or call it yourself:
+
+| Command | What it does |
+|---|---|
+| `handaround antigravity --repo FOLDER "question"` | Antigravity reads a throwaway copy of a Git project |
+| `handaround antigravity --url PAGE "question"` | Fetches a web page or PDF for it to read. Can be repeated, up to 20 pages |
+| `handaround antigravity --deep "question"` | A stronger, slower model |
+| `handaround local --file FILE "what to do with it"` | The local model works on a text file |
+| `handaround local --think "question"` | Lets it work a problem out first, if the model can |
+| `handaround team --job antigravity "..." --job local "..."` | Up to 12 jobs in one go |
+| `... --follow last "question"` | A follow-up with the same AI, also after a job that ran out of time |
+| `handaround list`, `show`, `forget RUN` | The last runs, their answers again, and deleting one |
+| `handaround check` | Which helpers are there? Asks them nothing |
+| `handaround free` | Has the local model leave memory now |
+
+`handaround --help` and the top of the [script](handaround) explain every option, exit code and setting.
+
+## What it never sends to Antigravity
+
+It checks this by itself, before anything goes out:
+
+- **Files that look like secrets:** `.env` files, key files, password and token files, `.ssh`, `.aws` and the like, going by the name.
+- **Files with a key inside,** of more than a dozen known kinds, and settings files with a password in them.
+- **Files and folders you call private.** The word "confidential" in the name or in a document's first lines is enough. Add your own words under `private_words`.
+- **Anything with a word from `never_online`,** a list that starts empty. A client's or a project's name fits there.
+- **Questions with a password or key in them.**
+- **Web pages inside your own network.**
+- **Any question or file given to the local model.**
+
+With `--repo` such files are left out of the copy, and it says which ones. With `--dir` or `--file` it stops and sends nothing. The project's Git history is never copied.
+
+**It goes by names, marks and shapes, not by understanding.** A private paper with an ordinary name and no mark, such as `statement.pdf`, is not recognized. Give those to the local model.
+
+## Settings
+
+`~/.handaround/settings.json`. Every line is optional. A mistake in the file stops handaround, so that a privacy rule is never lost without notice.
+
+```json
+{
+  "local_models": ["qwen3:8b"],
+  "private_words": ["confidential", "payroll"],
+  "never_online": ["example client"],
+  "google_account": "@example.com",
+  "about_you": "I run a small bakery.",
+  "seconds": 600
+}
+```
+
+With no `local_models` it takes the largest chat model that leaves 6 GB of your memory free for everything else.
+
+## What it does not do
+
+- **It does not judge the answers.** Helpers make mistakes. Your main AI, or you, has to check them. `setup --claude` asks Claude Code to do that, but handaround cannot make it.
+- **It does not make a hard question easier by asking more AIs.** Asking two AIs the same thing pays off only where a mistake would cost much. Splitting different work saves time.
+- **It does not change your files.** The helpers only read and answer.
+- **It has two kinds of helper, no more.** There is no Codex, Grok or API-key service in it.
+- **It does not switch to another model at a usage limit.** It says so instead.
+- **Models that run on Ollama's own servers are refused** as local models, because the text would leave your computer.
+- **It keeps your questions and answers** in `~/.handaround`, readable by you only: the last 200 runs. `forget` deletes one.
+
+## What was tested
+
+| | How |
+|---|---|
+| The script itself | 69 tests with stand-ins for both AIs, on Linux with Python 3.13. An earlier build of the same day passed 66 tests with Python 3.9 and 3.14 |
+| The steps under "Set it up" | Followed in an empty home folder on Linux, with no helper, with only a local model and with only Antigravity (stand-ins) |
+| **Not tested yet** | macOS, real helpers, Windows, very small computers |
+
+Run the tests yourself with `python3 tests/run_all.py`. They use stand-ins, so they need no account, no model and no network. `python3 tests/real_trial.py` asks your real helpers, on made-up text only, and takes a few minutes.
+
+## Google's terms
+
+handaround runs Google's own `agy` program as it is, with your own sign-in, and never touches its sign-in data. In December 2026 Google's terms named running the command line without a window, and calling it from another tool, as supported uses. Terms change, so [read them](https://antigravity.google/terms) before you rely on that. Your questions to Antigravity count against your own usage limit.
+
+handaround is not made or approved by Google, Anthropic or Ollama.
+
+## Thanks
+
+The idea for follow-ups with local models came from [omnitrix](https://github.com/MdHashim1011/omnitrix), a bigger app that connects many more AIs. The code here is written fresh.
+
+## Licence
+
+[MIT](LICENSE): use it, change it and share it, also in paid work. It comes without any guarantee.

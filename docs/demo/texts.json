@@ -1,0 +1,41 @@
+{
+ "name": "handaround",
+ "title": "One request. Two helpers. One checked answer.",
+ "subtitle": "One Python file. You talk to Claude Code, and it hands the parts around.",
+ "footer": "Demonstration: made-up project, sample answers, waiting time shortened",
+
+ "you": "You",
+ "boss": "Claude Code",
+ "online": {"job": "antigravity", "name": "Antigravity", "where": "online"},
+ "local": {"job": "local", "name": "Local model", "where": "on your computer, nothing sent out"},
+
+ "project": "recipe-box",
+ "request": "Check my recipe app for bugs, and shorten this private note to Jo.",
+ "online_question": "Find the bugs in this app",
+ "local_question": "Shorten this note:",
+ "note": "Hi Jo, sorry this is late, the week got away from me. Dinner is at ours on Saturday at six, and if you can, please bring a salad. Dad says he will drive you home after.",
+
+ "online_answer": "1. shopping.py, line 6: the loop stops one early, so the last recipe is missed.\n2. shopping.py, line 12: save() never closes its file.",
+ "local_answer": "Jo, dinner is at ours Saturday at six. Please bring a salad. Dad will drive you home.",
+
+ "captions": [
+  "You ask for everything in one sentence",
+  "Claude splits it with one command",
+  "Files that look private stay behind",
+  "Both helpers work at the same time",
+  "Claude checks what they said",
+  "You get one checked answer"
+ ],
+ "sent_label": "Copy for Antigravity",
+ "kept_label": "recipe-box, on your computer",
+ "checks": [
+  {"ok": true, "claim": "The last recipe is missed", "found": "Line 6 does stop one early. Confirmed."},
+  {"ok": false, "claim": "save() never closes its file", "found": "Line 12 closes it. Wrong, so dropped."},
+  {"ok": true, "claim": "The short note to Jo", "found": "Day, time, salad and ride are all there."}
+ ],
+ "reply": [
+  "One bug: your shopping list misses the last recipe (shopping.py, line 6).",
+  "Your note: \u201cJo, dinner is at ours Saturday at six. Please bring a salad. Dad will drive you home.\u201d"
+ ],
+ "credit": "Answered by: Antigravity and the local model, checked by Claude"
+}

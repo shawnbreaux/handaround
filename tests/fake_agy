@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""A stand-in for agy, for tests only: same flags and output shapes as Google's headless page describes, no network.
+What it does is steered by words in the question. Times are made up (READ_S to read files, ANSWER_S to answer)."""
+import json, os, subprocess, sys, time
+a = sys.argv[1:]
+log = os.environ.get("FAKE_LOG")
+if log:
+    with open(log, "a") as f: f.write(json.dumps(a) + "\n")
+if a[:2] == ["login", "--status"]:
+    who = os.environ.get("FAKE_WHO", "me@example.com")
+    print("Signed in as %s (Google)" % who if who else "Signed out"); sys.exit(0 if who else 1)
+if a[:1] == ["usage"]:
+    print("Gemini Models\tWeekly Limit Remaining\t%s\tsoon" % os.environ.get("FAKE_LEFT", "90%")); sys.exit(0)
+if a[:1] == ["models"]: print("Fetching available models...\ngemini-a-high\tGemini A (High)\ngemini-4-neon-high\tNeon"); sys.exit(0)
+def opt(n, d=None): return a[a.index(n) + 1] if n in a else d
+q, fmt, talk = opt("-p"), opt("--output-format", "text"), opt("--conversation")
+assert opt("--mode") == "plan" and "--sandbox" in a and "--dangerously-skip-permissions" not in a
+cid = talk or ("deny-" if "ALWAYSDENY" in q else "c-") + str(os.getpid())
+def out(e): print(json.dumps(e), flush=True)
+stream = fmt == "stream-json"
+if stream and "MUTE" not in q: out({"event": "init", "conversation_id": cid, "cwd": os.getcwd(), "permission_mode": "plan"})
+if not talk: time.sleep(float(os.environ.get("READ_S", "2")))          # a new conversation reads everything
+if "MUTE" in q and not (os.path.exists(log + ".mute") and "MUTEONCE" in q):
+    open(log + ".mute", "w").close(); subprocess.Popen(["sleep", os.environ.get("FAKE_NAP", "300")]); time.sleep(300)
+def done(status, text, err=None, code=0):
+    e = {"conversation_id": cid, "status": status, "response": text, "num_turns": 1}
+    if err: e["error"] = err
+    if stream: e = dict(e, event="result")
+    out(e); sys.exit(code)
+warned = "Do not run" in q
+if "HANG" in q:
+    c = subprocess.Popen(["sleep", os.environ.get("FAKE_NAP", "300")])
+    if stream: out({"event": "step_update", "step_type": "agent_response", "text_delta": "half an answer"})
+    time.sleep(300)
+if "QUOTA" in q: done("ERROR", "", "RESOURCE_EXHAUSTED: quota", 1)
+if "BROKEN" in q: sys.stderr.write("boom\n"); sys.exit(1)
+if "NOISY" in q: sys.stderr.write("x" * 3000000)                        # more than a pipe holds
+if cid.startswith("deny-") or ("COMMAND" in q and not talk) or ("NEEDS" in q and not warned):
+    sys.stderr.write('jetski: no output produced - a tool required the "command" permission, so it was auto-denied.\n')
+    done("SUCCESS", "")
+if "PLAN" in q and not talk: done("SUCCESS", "See [plan](file:///x/implementation_plan.md). Do you approve proceeding.")
+time.sleep(float(os.environ.get("ANSWER_S", "1")))
+if "HALFDENIED" in q: sys.stderr.write('a tool required the "command" permission, so it was auto-denied.\n')
+text = "ANSWER in %s talk=%s files=%s" % ("same" if talk else "new", cid, ",".join(sorted(os.listdir("."))[:3]))
+if "SHOWFILES" in q: text += "".join("\n" + open(os.path.join(r, f), errors="replace").read() for r, _, fs in os.walk(".") for f in fs)
+if stream: out({"event": "step_update", "step_type": "agent_response", "text_delta": text})
+done("SUCCESS", text)
