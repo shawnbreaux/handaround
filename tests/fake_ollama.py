@@ -19,7 +19,7 @@ class H(BaseHTTPRequestHandler):
         q = r["messages"][-1]["content"]; ka = r["keep_alive"]; ctx = r["options"]["num_ctx"]
         with L:                                                   # one at a time, as Ollama's default is
             S["seen"].append({"think": r.get("think"), "ctx": ctx, "keep_alive": ka, "len": len(q), "user": q[:50], "tail": q[-60:], "model": r["model"], "said": [[m["role"], m["content"][:300], len(m["content"])] for m in r["messages"][1:]], "system": "".join(m["content"] for m in r["messages"] if m["role"] == "system")})
-            # A question with DENSE in it counts a token a character, more than ask-ai can guess. An old Ollama does not know "truncate" and cuts in silence.
+            # A question with DENSE in it counts a token a character, more than handaround can guess. An old Ollama does not know "truncate" and cuts in silence.
             real = sum(len(m["content"]) for m in r["messages"]) // (1 if "DENSE" in q else 5); old = os.environ.get("FAKE_OLD")
             if "TINY" in q: real = 40
             if real > ctx and not old and r.get("truncate") is False: return self.js({"error": "the input length exceeds the context length"}, 400)

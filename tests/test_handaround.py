@@ -25,6 +25,12 @@ class T(unittest.TestCase):
     def calls(self): return [json.loads(l) for l in open(self.d.name + "/log") if '"-p"' in l]
     def seen(self): return json.load(urllib.request.urlopen("http://127.0.0.1:%d/seen" % PORT))
     # --- the basics
+    def test_memory_counts_only_for_an_ollama_on_this_machine(self):
+        look = ("import importlib.machinery as l, importlib.util as u; f = l.SourceFileLoader('h', %r); m = u.module_from_spec("
+                "u.spec_from_loader('h', f)); f.exec_module(m); print(m.free_memory(), m.total_memory())" % os.path.join(HERE, "..", "handaround"))
+        there = lambda at: subprocess.run([sys.executable, "-B", "-c", look], env=dict(self.env, HANDAROUND_OLLAMA=at), capture_output=True, text=True).stdout.split()
+        self.assertEqual(there("http://192.0.2.7:11434"), ["None", "None"]); self.assertGreater(int(there("http://127.0.0.1:9")[1]), 0)
+
     def test_one(self):
         r = self.ask("antigravity", "hello"); self.assertEqual(r.returncode, 0, r.stderr); self.assertTrue(r.stdout.rstrip().endswith("Answered by: Antigravity, its default model"))
     def test_stdin_and_file(self):

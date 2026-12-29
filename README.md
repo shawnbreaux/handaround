@@ -120,9 +120,11 @@ With no `local_models` it takes the largest chat model that leaves 6 GB of your 
 
 | | How |
 |---|---|
-| The script itself | 69 tests with stand-ins for both AIs, on Linux with Python 3.13. An earlier build of the same day passed 66 tests with Python 3.9 and 3.14 |
+| The script itself | 70 tests with stand-ins for both AIs, on Linux with Python 3.13. An earlier build of the same day passed 66 tests with Python 3.9 and 3.14 |
 | The steps under "Set it up" | Followed in an empty home folder on Linux, with no helper, with only a local model and with only Antigravity (stand-ins) |
-| **Not tested yet** | macOS, real helpers, Windows, very small computers |
+| On a Mac, December 29, 2026 | All of the tests of that day with Python 3.9, then a run with the real helpers on made-up text: Antigravity, and Qwen (`qwen4:35b-a3b`) in Ollama 0.40 |
+| What that run showed | Qwen found 29 of 32 planted mistakes in small pieces of code and 6 of 6 facts for a summary, and got two follow-up questions right. It found a line at the top of a text of 95,000 characters. Antigravity found 4 of 4 mistakes in a small project, and the settings file with a password in it was held back. One run, so take it as "it works", not as a score |
+| **Not tested yet** | `setup` on a Mac, Windows, very small computers |
 
 Run the tests yourself with `python3 tests/run_all.py`. They use stand-ins, so they need no account, no model and no network. `python3 tests/real_trial.py` asks your real helpers, on made-up text only, and takes a few minutes.
 

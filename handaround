@@ -621,7 +621,9 @@ def ollama_json(path, body=None, limit=10):
 
 
 def free_memory():
-    """Bytes that can be given to a model now, or None where the system does not say."""
+    """Bytes that can be given to a model now. None where the system does not say, or when Ollama is on another machine."""
+    if not at_home_here(OLLAMA):
+        return None
     try:
         if sys.platform == "darwin":
             rc, text = small(["/usr/bin/memory_pressure", "-Q"], 10)
@@ -635,6 +637,8 @@ def free_memory():
 
 
 def total_memory():
+    if not at_home_here(OLLAMA):
+        return None
     try:
         return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
     except (ValueError, OSError):
