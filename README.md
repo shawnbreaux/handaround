@@ -15,7 +15,7 @@ You need at least one of the two, not both.
 
 There are bigger tools for this. handaround is for people who want these things more than a long list of features:
 
-- **Private files stay behind, by default.** Keys, password files and anything marked confidential never reach the online AI, and it tells you what it held back.
+- **Private files stay behind, by default.** Keys, password files and files marked confidential in their name are kept from the online AI, and it tells you what it held back. [Marks inside Word and PDF files are not seen yet](#what-it-never-sends-to-antigravity).
 - **A follow-up never changes hands.** A text you gave to the local model cannot reach the online one through a later question.
 - **It says when something went wrong.** A text that is too long is refused, not cut without a word. A helper that hangs is stopped. A helper that was refused a step but answered anyway gets a "check for gaps" note.
 - **Nothing runs in the background.** No server, no window, no account of its own, and nothing that fills your main AI's memory while you are not using it.
@@ -79,7 +79,7 @@ It checks this by itself, before anything goes out:
 
 - **Files that look like secrets:** `.env` files, key files, password and token files, `.ssh`, `.aws` and the like, going by the name.
 - **Files with a key inside,** of more than a dozen known kinds, and settings files with a password in them.
-- **Files and folders you call private.** The word "confidential" in the name or in a document's first lines is enough. Add your own words under `private_words`.
+- **Files and folders you call private.** The word "confidential" in the name, or in the first lines of a plain text file, is enough. **A mark inside a Word, Excel, PowerPoint or PDF file is not seen yet**, so put the word in the file's name. Add your own words under `private_words`.
 - **Anything with a word from `never_online`,** a list that starts empty. A client's or a project's name fits there.
 - **Questions with a password or key in them.**
 - **Web pages inside your own network.**
@@ -124,6 +124,8 @@ With no `local_models` it takes the largest chat model that leaves 6 GB of your 
 | The steps under "Set it up" | Followed in an empty home folder on Linux, with no helper, with only a local model and with only Antigravity (stand-ins) |
 | On a Mac, December 29, 2026 | All of the tests of that day with Python 3.9, then a run with the real helpers on made-up text: Antigravity, and Qwen (`qwen4:35b-a3b`) in Ollama 0.40 |
 | What that run showed | Qwen found 29 of 32 planted mistakes in small pieces of code and 6 of 6 facts for a summary, and got two follow-up questions right. It found a line at the top of a text of 95,000 characters. Antigravity found 4 of 4 mistakes in a small project, and the settings file with a password in it was held back. One run, so take it as "it works", not as a score |
+| Large AIs | On December 29, 2026, a code review and a follow-up with each of gpt-oss 120b, Qwen3-Coder-Next 80b, Ripple Preview 65b and DeepSeek-R1 70b, on a rented 80 GB card. All eight answers came back. Ripple took seven minutes for its review |
+| Which AI finds the most mistakes | Eleven AIs, 439 planted mistakes: [the results](docs/which-ai.md). With `--think`, gpt-oss 120b found 92%, Qwen3.8 27b 90% and Qwen4 35b 87% |
 | **Not tested yet** | `setup` on a Mac, Windows, very small computers |
 
 Run the tests yourself with `python3 tests/run_all.py`. They use stand-ins, so they need no account, no model and no network. `python3 tests/real_trial.py` asks your real helpers, on made-up text only, and takes a few minutes.
