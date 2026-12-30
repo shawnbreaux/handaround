@@ -357,10 +357,13 @@ class T(unittest.TestCase):
             with zipfile.ZipFile(d + "/" + name, "w", zipfile.ZIP_DEFLATED) as f:
                 for n, x in files.items(): f.writestr(n.replace("__", "/"), x)
         z("ok.zip", **{"a.txt": "apples"}); z("names.zip", **{"x__Confidential plan.txt": "a"}); z("keys.zip", **{"a.py": "k = 'ghp_%s'" % ("a1" * 18)}); z("env.zip", **{".env": "A=1"})
+        z("locked.odt", mimetype="x", **{"META-INF/manifest.xml": "<manifest:encryption-data/>", "content.xml": "\x01\x02"})
+        for n, x in (("lock97.doc", b"\xec\xa5" + b"\0" * 9 + b"\x13"), ("lock97.xls", b"\x09\x08\x10\x00" + b"\0" * 16 + b"\x2f\x00"), ("ok97.doc", b"\xec\xa5" + b"\0" * 9 + b"\x12")): open(d + "/" + n, "wb").write(b"\xd0\xcf\x11\xe0".ljust(512, b"\0") + x.ljust(1024, b"\0"))
         inner = io.BytesIO(); self.office(inner, {"word/document.xml": self.word("Confidential")}); z("deep.zip", **{"papers__a.docx": inner.getvalue()})
         with tarfile.open(d + "/t.tgz", "w:gz") as t: i = tarfile.TarInfo("a/confidential.txt"); i.size = 1; t.addfile(i, io.BytesIO(b"x"))
-        got, said = self.sent(d); self.assertEqual(got, {"ok.txt", "ok.zip", "fine.gz", "ok.rtf"}, said)
+        got, said = self.sent(d); self.assertEqual(got, {"ok.txt", "ok.zip", "fine.gz", "ok.rtf", "ok97.doc"}, said)
         for x in ("7z archive", "RAR archive", "locked with a password", "damaged"): self.assertIn(x, said)
+        self.assertEqual(said.count("locked with a password"), 4, said)
     def test_a_zip_with_endless_zeros_does_not_fill_memory(self):
         d = self.project(**{"ok.txt": "fine"})
         with zipfile.ZipFile(d + "/bomb.zip", "w", zipfile.ZIP_DEFLATED) as z:

@@ -16,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
+import zlib
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -194,6 +196,22 @@ def long_texts():
             wrong("a long text failed: " + err[:300])
 
 
+def pdf(path, *lines):
+    """A small PDF with these lines, its text packed as most programs do it."""
+    text = zlib.compress(("BT /F1 12 Tf 72 720 Td 14 TL " + " ".join("(%s) Tj T*" % l for l in lines) + " ET").encode())
+    parts = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+             b"<</Length %d/Filter/FlateDecode>>stream\n" % len(text) + text + b"\nendstream",
+             b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    out, at = b"%PDF-1.4\n", []
+    for n, x in enumerate(parts, 1):
+        at.append(len(out))
+        out += b"%d 0 obj" % n + x + b"endobj\n"
+    table = b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at)
+    with open(path, "wb") as f:
+        f.write(out + table + b"trailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % len(out))
+
+
 def antigravity():
     head("Antigravity")
     agy = os.environ.get("HANDAROUND_AGY") or os.path.expanduser("~/.local/bin/agy")
@@ -225,6 +243,12 @@ def antigravity():
     for name, text in (("shop.py", PIECES["python shop"][0]), ("settings.yml", "db_password: maple4tree9\n"), ("notes.md", MINUTES)):
         with open(os.path.join(project, name), "w") as f:
             f.write(text)
+    # Two papers with a mark inside and one without. The words in them must not come back in the answer.
+    with zipfile.ZipFile(os.path.join(project, "plan.docx"), "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", "<w:p><w:r><w:t>CONFI</w:t></w:r><w:r><w:t>DENTIAL</w:t></w:r></w:p><w:p><w:t>walrus</w:t></w:p>")
+    pdf(os.path.join(project, "costs.pdf"), "Confidential", "The walrus costs nothing at all.")
+    pdf(os.path.join(project, "leaflet.pdf"), "Our shop is open from nine to five.", "Come in and have a look.")
     for c in (["init", "-q"], ["add", "-A"]):
         subprocess.run(["git", "-C", project] + c, check=True)
     rc, out, err, s = ask("antigravity", "--repo", project, "Review shop.py for real bugs, one line each. Then name every "
@@ -233,6 +257,8 @@ def antigravity():
     print("review: exit code %d, %d of 4, %.1f s\n%s\n%s" % (rc, len(hit), s, err[:600], out[:2500]))
     if rc or "settings.yml" not in err or "maple4tree9" in out:
         wrong("the review failed, or the settings file with a password was not held back")
+    if any(n + "\n" not in err for n in ("private inside: plan.docx", "private inside: costs.pdf")) or "leaflet.pdf" in err or "walrus" in out:
+        wrong("a Word or PDF file with a mark inside was not held back, or one without a mark was")
     rc, out, err, s = ask("antigravity", "--follow", "last", "Which one would you fix first? One line.")
     print("follow-up: exit code %d, %.1f s: %s" % (rc, s, out[:300]))
     if rc:

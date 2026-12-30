@@ -387,7 +387,10 @@ def look(name, f, room, depth):
     if head.startswith(b"\xd0\xcf\x11\xe0"):             # Word, Excel and Outlook before 2007, and any locked office file
         whole = f.read(MAX_COPY_FILE)
         f.seek(0)
-        if "EncryptedPackage".encode("utf-16-le") in whole:
+        # Word before 2007 sets a bit for a password 11 bytes into its text; Excel puts a record 2F after its first one.
+        if "EncryptedPackage".encode("utf-16-le") in whole or any(
+                whole[n:n + 2] == b"\xec\xa5" and whole[n + 11] & 1
+                or whole[n:n + 4] == b"\x09\x08\x10\x00" and whole[n + 20:n + 22] == b"\x2f\x00" for n in range(512, len(whole) - 22, 512)):
             raise Unread("locked with a password")
         return look_at_text(name, f, room, everywhere=True)
     if name.lower().endswith(".eml"):
@@ -421,6 +424,10 @@ def look_in_zip(f, room, depth):
         if any(n.endswith(".iwa") or n.endswith("Index.zip") for n in names):
             raise Unread("a Pages, Numbers or Keynote file")
         office = "[Content_Types].xml" in names or "mimetype" in names
+        if "META-INF/manifest.xml" in names:                  # OpenDocument says there that it is locked
+            with z.open("META-INF/manifest.xml") as part:
+                if b"encryption-data" in part.read(LOOK_BYTES):
+                    raise Unread("locked with a password")
         for i in parts:
             if i.flag_bits & 1:
                 raise Unread("locked with a password")
