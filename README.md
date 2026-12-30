@@ -15,7 +15,7 @@ You need at least one of the two, not both.
 
 There are bigger tools for this. handaround is for people who want these things more than a long list of features:
 
-- **Private files stay behind, by default.** Keys, password files and files marked confidential in their name are kept from the online AI, and it tells you what it held back. [Marks inside Word and PDF files are not seen yet](#what-it-never-sends-to-antigravity).
+- **Private files stay behind, by default.** Keys, password files and files marked confidential are kept from the online AI, and it tells you what it held back. It also looks inside Word, Excel, PowerPoint, PDF and zip files. [What it can't see](#what-it-never-sends-to-antigravity) is written down too.
 - **A follow-up never changes hands.** A text you gave to the local model cannot reach the online one through a later question.
 - **It says when something went wrong.** A text that is too long is refused, not cut without a word. A helper that hangs is stopped. A helper that was refused a step but answered anyway gets a "check for gaps" note.
 - **Nothing runs in the background.** No server, no window, no account of its own, and nothing that fills your main AI's memory while you are not using it.
@@ -28,6 +28,7 @@ There are bigger tools for this. handaround is for people who want these things 
   - Google's [Antigravity command line](https://antigravity.google/docs/cli/headless/) (`agy`), signed in by you, or
   - Ollama with a chat model, for example `ollama pull qwen3:8b`.
 - **For `--repo` and `--url`:** `git` and `curl`.
+- **For PDF files on Linux:** `pdftotext`, from the package `poppler-utils`. A Mac reads them by itself. Without it, PDF files are held back.
 
 ## Set it up
 
@@ -61,6 +62,7 @@ Or call it yourself:
 | Command | What it does |
 |---|---|
 | `handaround antigravity --repo FOLDER "question"` | Antigravity reads a throwaway copy of a Git project |
+| `handaround antigravity --dir FOLDER "question"` | The same for any folder. It stops if a private file is in it |
 | `handaround antigravity --url PAGE "question"` | Fetches a web page or PDF for it to read. Can be repeated, up to 20 pages |
 | `handaround antigravity --deep "question"` | A stronger, slower model |
 | `handaround local --file FILE "what to do with it"` | The local model works on a text file |
@@ -68,6 +70,7 @@ Or call it yourself:
 | `handaround team --job antigravity "..." --job local "..."` | Up to 12 jobs in one go |
 | `... --follow last "question"` | A follow-up with the same AI, also after a job that ran out of time |
 | `handaround list`, `show`, `forget RUN` | The last runs, their answers again, and deleting one |
+| `handaround share RUN "topic"`, `inbox` | Puts an answer into a folder you share, for example in Google Drive, and reads the notes there |
 | `handaround check` | Which helpers are there? Asks them nothing |
 | `handaround free` | Has the local model leave memory now |
 
@@ -79,15 +82,21 @@ It checks this by itself, before anything goes out:
 
 - **Files that look like secrets:** `.env` files, key files, password and token files, `.ssh`, `.aws` and the like, going by the name.
 - **Files with a key inside,** of more than a dozen known kinds, and settings files with a password in them.
-- **Files and folders you call private.** The word "confidential" in the name, or in the first lines of a plain text file, is enough. **A mark inside a Word, Excel, PowerPoint or PDF file is not seen yet**, so put the word in the file's name. Add your own words under `private_words`.
-- **Anything with a word from `never_online`,** a list that starts empty. A client's or a project's name fits there.
+- **Files and folders you call private.** The word "confidential" is enough. Add your own words under `private_words`. It counts:
+  - in the name of a folder: then nothing in that folder goes out,
+  - in the name of a file, unless it is program code,
+  - in the first lines of a text, a web page or a mail, or as a line of its own near the top of program code,
+  - in Word, Excel, PowerPoint and OpenDocument files: at the top, in headers, footers, watermarks, sheet names, slides and labels,
+  - in PDF files: at the top, and at the top or foot of any page.
+- **Anything with a word from `never_online`,** a list that starts empty. A client's or a project's name fits there. It counts anywhere in a question, a name or a file.
+- **Files it can't read:** scans without text, locked files, 7z and RAR archives, Pages, Numbers and Keynote files. Nobody can say what is in them, so they stay.
 - **Questions with a password or key in them.**
 - **Web pages inside your own network.**
 - **Any question or file given to the local model.**
 
 With `--repo` such files are left out of the copy, and it says which ones. With `--dir` or `--file` it stops and sends nothing. The project's Git history is never copied.
 
-**It goes by names, marks and shapes, not by understanding.** A private paper with an ordinary name and no mark, such as `statement.pdf`, is not recognized. Give those to the local model.
+**It goes by names, marks and shapes, not by understanding.** A private paper with an ordinary name and no mark is not recognized. Neither is a word that is only in a picture. Give those to the local model.
 
 ## Settings
 
@@ -99,10 +108,15 @@ With `--repo` such files are left out of the copy, and it says which ones. With 
   "private_words": ["confidential", "payroll"],
   "never_online": ["example client"],
   "google_account": "@example.com",
+  "careful_names": ["new shop"],
+  "careful_details": ["rent", "price"],
   "about_you": "I run a small bakery.",
+  "shared_folder": "~/Documents/For the team",
   "seconds": 600
 }
 ```
+
+A name in `careful_names` may go into a question, but not together with an amount of money, an IP address or a word from `careful_details`: "what does a new shop need?" goes out, "is the rent of the new shop fair?" does not. Files and folders with such a name stay.
 
 With no `local_models` it takes the largest chat model that leaves 6 GB of your memory free for everything else.
 
@@ -120,7 +134,7 @@ With no `local_models` it takes the largest chat model that leaves 6 GB of your 
 
 | | How |
 |---|---|
-| The script itself | 70 tests with stand-ins for both AIs, on Linux with Python 3.13. An earlier build of the same day passed 66 tests with Python 3.9 and 3.14 |
+| The script itself | 82 tests with stand-ins for both AIs, on Linux with Python 3.9, 3.11, 3.12, 3.13 and 3.14 |
 | The steps under "Set it up" | Followed in an empty home folder on Linux, with no helper, with only a local model and with only Antigravity (stand-ins) |
 | On a Mac, December 29, 2026 | All of the tests of that day with Python 3.9, then a run with the real helpers on made-up text: Antigravity, and Qwen (`qwen4:35b-a3b`) in Ollama 0.40 |
 | What that run showed | Qwen found 29 of 32 planted mistakes in small pieces of code and 6 of 6 facts for a summary, and got two follow-up questions right. It found a line at the top of a text of 95,000 characters. Antigravity found 4 of 4 mistakes in a small project, and the settings file with a password in it was held back. One run, so take it as "it works", not as a score |

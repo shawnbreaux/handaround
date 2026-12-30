@@ -1,5 +1,5 @@
 """Tests for handaround against the stand-ins. Run: python3 test_handaround.py   (no network, no real AI, about a minute)"""
-import json, os, shutil, signal, subprocess, sys, tempfile, time, unittest, urllib.request
+import base64, gzip, io, json, os, shutil, signal, subprocess, sys, tarfile, tempfile, time, unittest, urllib.request, zipfile, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); ASK = os.path.join(HERE, "..", "handaround"); PORT = int(os.environ.get("TEST_PORT", "19434"))
 def left():
     """Children of the stand-in that are still running: its long sleep, by exact arguments."""
@@ -313,4 +313,96 @@ class T(unittest.TestCase):
         p = self.d.name + "/big"; open(p, "w").write("x" * 3000000); self.assertEqual(self.ask("local", "--file", p, "x").returncode, 2); self.assertEqual(self.ask("antigravity", "-h").returncode, 2)
     def test_local_is_told_its_part(self):
         self.ask("local", "short"); s = self.seen()["seen"][-1]; self.assertIn("runs on the user's own computer", s["system"]); self.assertEqual(s["user"], "short")
+    # --- what is inside files
+    def office(self, path, parts, kind="document"):
+        """A small office file: the parts that matter here, packed as Word, Excel and PowerPoint pack them."""
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("[Content_Types].xml", "<Types/>")
+            for n, x in parts.items(): z.writestr(n, x)
+    def word(self, *lines): return "<w:document><w:body>%s</w:body></w:document>" % "".join("<w:p><w:r><w:t>%s</w:t></w:r></w:p>" % l for l in lines)
+    def pdf(self, path, *lines):
+        """A PDF with these lines, its text packed as most programs do it."""
+        text = zlib.compress(("BT /F1 12 Tf 72 720 Td 14 TL " + " ".join("(%s) Tj T*" % l for l in lines) + " ET").encode())
+        parts = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>", b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+                 b"<</Length %d/Filter/FlateDecode>>stream\n" % len(text) + text + b"\nendstream", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+        out, at = b"%PDF-1.4\n", []
+        for n, x in enumerate(parts, 1): at.append(len(out)); out += b"%d 0 obj" % n + x + b"endobj\n"
+        open(path, "wb").write(out + b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at) + b"trailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % len(out))
+    def project(self, **files):
+        """A Git project with these files; returns its folder. "__" in a name stands for a folder."""
+        d = tempfile.mkdtemp(dir=self.d.name, prefix="p"); subprocess.run(["git", "init", "-q", d])
+        for n, x in files.items():
+            n = os.path.join(d, n.replace("__", "/")); os.makedirs(os.path.dirname(n), exist_ok=True); open(n, "wb").write(x if isinstance(x, bytes) else x.encode())
+        return d
+    def sent(self, d):
+        """The files of a project that reach Antigravity, and what was said about the others."""
+        subprocess.run(["git", "-C", d, "add", "-A", "-f"]); r = self.ask("antigravity", "--repo", d, "LOOK")
+        said = self.calls()[-1] if os.path.exists(self.d.name + "/log") and self.calls() else ""
+        return {f for at, _, fs in os.walk(d) for f in (os.path.relpath(os.path.join(at, x), d) for x in fs) if not f.startswith(".git/") and "  project/" + f + "\\n" in json.dumps(said)}, r.stderr
+    def test_marks_inside_office_files(self):
+        d = self.project(**{"ok.txt": "fine"}); W = self.word; o = lambda n, **p: self.office(d + "/" + n, {k.replace("__", "/") + ".xml": v for k, v in p.items()})
+        o("first.docx", word__document=W("Confidential", "The plan")); o("cut.docx", word__document="<w:p><w:r><w:t>CONFI</w:t></w:r><w:r><w:t>DENTIAL</w:t></w:r></w:p>")
+        o("footer.docx", word__document=W("A plan"), word__footer1=W("Page 1, company confidential, do not copy")); o("water.docx", word__document=W("A plan"), word__header2='<v:textpath string="CONFIDENTIAL"/>')
+        o("late.docx", word__document=W(*["line"] * 40, "Strictly confidential")); o("label.docx", word__document=W("A plan"), docProps__custom="<p>Confidential</p>")
+        o("sheet.xlsx", xl__workbook='<sheet name="Confidential"/>', xl__sharedStrings="<si><t>a</t></si>"); o("cells.xlsx", xl__workbook="<sheets/>", xl__sharedStrings="<sst><si><t>Confidential</t></si></sst>")
+        o("print.xlsx", xl__workbook="<sheets/>", xl__worksheets__sheet1="<headerFooter><oddFooter>&amp;CConfidential</oddFooter></headerFooter>"); o("talk.pptx", ppt__slides__slide1="<a:p><a:t>Plan</a:t></a:p><a:p><a:t>Confidential</a:t></a:p>")
+        o("master.pptx", ppt__slides__slide1="<a:p><a:t>Plan</a:t></a:p>", ppt__slideMasters__slideMaster1="<a:t>Confidential</a:t>"); o("client.docx", word__document=W(*["line"] * 90, "for Maple Farm only"))
+        o("key.docx", word__document=W("the key is ghp_" + "a1" * 18)); o("talks.docx", word__document=W(*["line"] * 20, "We keep all that customers tell us confidential and never pass it on to others.")); o("ok.xlsx", xl__workbook="<sheets/>", xl__sharedStrings="<si><t>apples</t></si>")
+        got, said = self.sent(d); self.assertEqual(got, {"ok.txt", "talks.docx", "ok.xlsx"}, said); self.assertEqual(said.count("left out"), 13, said)
+    def test_archives_and_other_packed_files(self):
+        d = self.project(**{"ok.txt": "fine", "broken.zip": b"PK\x03\x04 oops", "a.7z": b"7z\xbc\xaf\x27\x1c1234", "a.rar": b"Rar!\x1a\x07", "log.gz": gzip.compress(b"about maple farm"), "fine.gz": gzip.compress(b"apples"),
+                            "mail.eml": "Subject: x\nContent-Transfer-Encoding: base64\n\n" + base64.b64encode(b"Confidential\n\nhello").decode(), "old.doc": b"\xd0\xcf\x11\xe0" + "This is Confidential".encode("utf-16-le"),
+                            "locked.xlsx": b"\xd0\xcf\x11\xe0" + "EncryptedPackage".encode("utf-16-le"), "a.rtf": "{\\rtf1 {\\b Con}{\\i fidential}\\par The plan}", "ok.rtf": "{\\rtf1 apples\\par}", "utf16.txt": "for Maple Farm".encode("utf-16")})
+        def z(name, **files):
+            with zipfile.ZipFile(d + "/" + name, "w", zipfile.ZIP_DEFLATED) as f:
+                for n, x in files.items(): f.writestr(n.replace("__", "/"), x)
+        z("ok.zip", **{"a.txt": "apples"}); z("names.zip", **{"x__Confidential plan.txt": "a"}); z("keys.zip", **{"a.py": "k = 'ghp_%s'" % ("a1" * 18)}); z("env.zip", **{".env": "A=1"})
+        inner = io.BytesIO(); self.office(inner, {"word/document.xml": self.word("Confidential")}); z("deep.zip", **{"papers__a.docx": inner.getvalue()})
+        with tarfile.open(d + "/t.tgz", "w:gz") as t: i = tarfile.TarInfo("a/confidential.txt"); i.size = 1; t.addfile(i, io.BytesIO(b"x"))
+        got, said = self.sent(d); self.assertEqual(got, {"ok.txt", "ok.zip", "fine.gz", "ok.rtf"}, said)
+        for x in ("7z archive", "RAR archive", "locked with a password", "damaged"): self.assertIn(x, said)
+    def test_a_zip_with_endless_zeros_does_not_fill_memory(self):
+        d = self.project(**{"ok.txt": "fine"})
+        with zipfile.ZipFile(d + "/bomb.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            with z.open("a.txt", "w", force_zip64=True) as f:
+                for i in range(400): f.write(b"0" * 1024 ** 2)
+        got, said = self.sent(d); self.assertEqual(got, {"ok.txt"}); self.assertIn("MB inside", said)
+    def test_pdf(self):
+        d = self.project(**{"ok.txt": "fine", "broken.pdf": b"%PDF-1.4 nothing"}); long = ["This line says nothing of interest"] * 20
+        self.pdf(d + "/ok.pdf", *long); self.pdf(d + "/top.pdf", "Confidential", *long); self.pdf(d + "/foot.pdf", *long, "Company confidential, page 1"); self.pdf(d + "/client.pdf", *long, "for Maple Farm", *long); self.pdf(d + "/scan.pdf")
+        got, said = self.sent(d); self.assertEqual(got, {"ok.txt", "ok.pdf"}, said); self.assertIn("such as a scan", said)
+    def test_no_way_to_read_a_pdf(self):
+        if sys.platform == "darwin": self.skipTest("a Mac can always read them")
+        d = self.project(**{"ok.txt": "x"}); self.pdf(d + "/a.pdf", *["A line of text without a mark"] * 3); tools = self.d.name + "/bin"; os.makedirs(tools)
+        for t in ("git", "sleep", "python3"): os.symlink(shutil.which(t), tools + "/" + t)
+        self.env["PATH"] = tools; subprocess.run(["git", "-C", d, "add", "-A"]); r = self.ask("antigravity", "--repo", d, "x"); self.assertIn("pdftotext is not installed", r.stderr); self.assertEqual(r.returncode, 0, r.stderr)
+    def test_everything_in_a_private_folder_stays(self):
+        d = self.project(**{"ok.txt": "x", "confidential__app.py": "x", "confidential__a__b.png": b"\x89PNG", "x__Confidential papers__data.tsv": "x", "confidential.sql": "x", "confidential.py": "x = 1", "hand_off.png": b"x", "marked.py": "# Example Ltd confidential\nx = 1\n", "code.py": "import a\n# keep it confidential when the user asks for that\n"})
+        got, said = self.sent(d); self.assertEqual(got, {"ok.txt", "confidential.py", "code.py"}, said); self.assertIn("in a folder that is private", said)
+    def test_folder_is_a_copy_without_hidden_parts(self):
+        d = self.project(**{"a.txt": "x", ".git__more": "password = hunter2hunter2", "node_modules__m.js": "x", ".venv__v.py": "x"}); r = self.ask("antigravity", "--dir", d, "LOOK"); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("files=a.txt\n", r.stdout); self.assertNotIn("node_modules", json.dumps(self.calls()[-1])); open(d + "/a.docx", "wb").write(b"PK\x03\x04"); r = self.ask("antigravity", "--dir", d, "x"); self.assertEqual(r.returncode, 2); self.assertIn("a.docx", r.stderr)
+    def test_accents_are_one_spelling(self):
+        self.settings(never_online=["caf\u00e9 luna"]); d = self.project(**{"ok.txt": "x", "cafe\u0301 luna.txt": "x", "b.txt": "at Cafe\u0301-Luna", "c.txt": "Caf\u00e9 Luna".encode("cp1252")}); got, said = self.sent(d); self.assertEqual(got, {"ok.txt"}, said)
+        self.assertEqual(self.ask("antigravity", "the cafe\u0301 luna").returncode, 2)
+    def test_pages_are_checked_too(self):
+        s = self.d.name + "/site"; os.makedirs(s); open(s + "/a.html", "w").write("<html><script>var x</script><h1>Company confidential</h1></html>"); open(s + "/b.html", "w").write("<p>by Maple Farm</p>"); open(s + "/c.html", "w").write("<p>apples</p>"); self.pdf(s + "/scan.pdf")
+        p = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT + 200), "--bind", "127.0.0.1", "-d", s], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL); self.addCleanup(lambda: (p.kill(), p.wait())); time.sleep(0.8); u = "http://127.0.0.1:%d/" % (PORT + 200)
+        r = self.ask("antigravity", *[x for n in ("a.html", "b.html", "c.html", "scan.pdf") for x in ("--url", u + n)], "sum", HANDAROUND_TEST_PAGES="1"); self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(r.stderr.count("held back"), 2, r.stderr)
+        t = json.dumps(self.calls()[-1]); self.assertIn("page3.txt is", t); self.assertIn("page4.pdf is", t); self.assertNotIn("page1.txt", t); self.assertNotIn("b.html", t)
+    def test_careful_names(self):
+        self.settings(careful_names=["blue barn"], careful_details=["price", "network"]); d = self.project(**{"ok.txt": "x", "Blue-Barn__plan.txt": "x", "blue barn.png": b"x"}); self.assertEqual(self.sent(d)[0], {"ok.txt"})
+        for q, code in (("what is a blue barn for?", 0), ("the price of paint", 0), ("the blue barn price", 2), ("blue_barn at $400", 2), ("the blue barn camera is at 10.0.0.7", 2)): self.assertEqual(self.ask("antigravity", q).returncode, code, q)
+        self.assertEqual(self.ask("local", "the blue barn price").returncode, 0)
+    def test_shared_folder(self):
+        self.assertEqual(self.ask("inbox").returncode, 2); s = self.d.name + "/shared"; self.settings(shared_folder=s); self.assertEqual(self.ask("inbox").returncode, 3); os.makedirs(s); open(s + "/Handover - roof.md", "w").write("fix it")
+        self.assertIn("Handover - roof.md", self.ask("inbox").stdout); self.assertIn("not a command", self.ask("inbox", "ROOF").stdout); self.assertEqual(self.ask("inbox", "zzz").returncode, 2)
+        self.ask("antigravity", "one"); self.assertEqual(self.ask("share", "last", "The", "roof/..").returncode, 0); self.assertEqual(len([f for f in os.listdir(s) if f.startswith("The roof ")]), 1)
+        self.ask("local", "two"); r = self.ask("share", "last"); self.assertEqual(r.returncode, 2); self.assertIn("stay on this machine", r.stderr); self.assertIn("Shared folder", self.ask("check").stdout)
+    def test_other_names_for_the_local_model(self):
+        r = self.ask("team", "--job", "agy", "a", "--job", "qwen", "b"); self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("local answer", r.stdout); self.assertEqual(self.ask("qwen", "--follow", "last", "more").returncode, 0); self.assertEqual(self.ask("ollama", "x").returncode, 0)
+        p = self.d.name + "/f"; open(p, "w").write("x"); self.assertEqual(self.ask("team", "--file", p, "--job", "agy", "a", "--job", "qwen", "b").returncode, 2); self.assertEqual(self.ask("qwen", "--dir", self.d.name, "x").returncode, 2)
+        self.pdf(p, "x"); r = self.ask("qwen", "--file", p, "sum"); self.assertEqual(r.returncode, 2); self.assertIn("plain text", r.stderr)
+
+
 if __name__ == "__main__": unittest.main()

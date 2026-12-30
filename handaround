@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
 # -*- coding: utf-8 -*-
-"""handaround 1.0: hand work to the other AIs you already have, one job or several at once.
+"""handaround 1.1: hand work to the other AIs you already have, one job or several at once.
 
   handaround antigravity [--deep] [--url PAGE]... [--repo FOLDER | --dir FOLDER] [--file F] [--follow RUN] "the question"
   handaround local [--file F] [--think] [--model NAME] [--follow RUN] "the question"
@@ -10,6 +10,8 @@
   handaround forget RUN        delete a run that was kept, with its questions and answers
   handaround check             which of your AIs are there? (asks them nothing)
   handaround free              have the local model leave memory now
+  handaround share RUN [NAME]  copy a run into your shared_folder, for example one in Google Drive
+  handaround inbox [NAME]      the notes in that folder, newest first, or the newest one with NAME in its name
   handaround setup [--claude | --undo]   make the settings file; --claude also tells Claude Code about handaround
 
 "-" as the question, or no question, reads it from standard input. You need at least one of the two AIs, not both.
@@ -18,14 +20,15 @@ WHO
   antigravity  Google's Antigravity command line (agy), unmodified, with your own sign-in. Plan mode and agy's own
                sandbox, permissions never skipped: it reads and searches, it changes nothing. The question goes to Google.
   local        Any chat model in Ollama on this machine, such as Qwen, DeepSeek, Gemma or Llama. Text only, no tools.
-               Nothing leaves the machine.
+               Nothing leaves the machine. "qwen" and "ollama" are other names for it.
 
 WHAT ANTIGRAVITY MAY SEE (these options are for its jobs only; in a team its jobs share them)
   --url PAGE     fetch this web page or PDF and give it to Antigravity as a file; may be repeated. It cannot open pages
                  by itself: without this it sees only search summaries. Addresses inside your own network are refused.
   --repo FOLDER  a throwaway copy of a Git project's tracked files, as they are now, edits included, so that work can go
                  on in the real folder. Secrets and private files are left out, and it says which.
-  --dir FOLDER   this folder itself. Not together with --url or --repo. Refused when it holds a file of those kinds.
+  --dir FOLDER   a throwaway copy of any folder, without .git, .venv, node_modules and caches. Not together with --url or
+                 --repo. Refused when it holds a file of those kinds.
   --deep         a stronger, slower model, for reviews and hard questions. --model NAME picks another one.
 
 GOOD TO KNOW
@@ -44,16 +47,26 @@ SETTINGS are in ~/.handaround/settings.json; "handaround setup" makes the file. 
   local_models      names of Ollama models, the best first. Empty: the largest one that suits this machine
   online_model, deep_model     Antigravity's models. "handaround check" lists the names
   google_account    if set, Antigravity is used only when the signed-in account contains this, such as "@example.com"
-  private_words     files and folders with one of these words in the name, and documents with one in their first lines,
-                    are never shown to Antigravity
+  private_words     files and folders with one of these words in the name, and documents marked with one inside, are never
+                    shown to Antigravity. Word, Excel, PowerPoint, OpenDocument, PDF and zip files are looked into; one that
+                    cannot be read, such as a scan or a locked file, is held back
   never_online      words that must not go to Google at all: a question, file or folder with one of them is refused
+  careful_names     names that may go in a question, but not with a detail: an amount of money, an IP address or one of the
+  careful_details   words in careful_details. Files and folders with such a name are held back
+  shared_folder     where share puts answers and inbox finds notes
   about_you         one or two sentences that the local model gets with every question
   seconds           time limit for each job
 From the environment, for one call: HANDAROUND_HOME (the folder ~/.handaround), HANDAROUND_AGY, HANDAROUND_OLLAMA.
 
 Follow-ups with local models were inspired by omnitrix (github.com/MdHashim1011/omnitrix). The code is written fresh.
 """
+import bz2
+import codecs
+import email
+import gzip
+import io
 import json
+import lzma
 import os
 import re
 import shutil
@@ -62,16 +75,20 @@ import socket
 import string
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+import zlib
 from html import unescape
 from ipaddress import ip_address
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 # ---- settings ---------------------------------------------------------------------------------------------------
 ENV = os.environ.get
@@ -81,7 +98,8 @@ RUNS = os.path.join(BASE, "runs")
 LOG = os.path.join(BASE, "times.jsonl")
 SETTINGS_PATH = os.path.join(BASE, "settings.json")
 SETTINGS = {"local_models": [], "online_model": "", "deep_model": "gemini-4-neon-high", "google_account": "",
-            "private_words": ["confidential"], "never_online": [], "about_you": "", "seconds": 600}
+            "private_words": ["confidential"], "never_online": [], "careful_names": [], "careful_details": [],
+            "about_you": "", "shared_folder": "", "seconds": 600}
 settings_trouble = ""          # said by main(), which gives it the right exit code
 
 
@@ -125,6 +143,8 @@ LONG_TEXT = 8000                       # characters; after a longer file the que
 MAX_LISTED = 1500                      # file names told to Antigravity, which cannot list a folder
 LOOK_BYTES = 1024 ** 2                 # files are searched for keys in pieces of this size
 MAX_COPY_FILE = 50 * 1024 ** 2         # a larger file in a project (a film, a model) is not copied for a review
+MAX_COPY = 2 * 1024 ** 3               # all files of a project together
+MAX_INSIDE = 300 * 1024 ** 2           # how much is looked through in one file, unpacked; a zip file can hold endless zeros
 SKIP_DIRS = re.compile(r"^(\.git|\.?venv|node_modules|__pycache__|\..*_cache)$")
 
 # Sent ahead of every Antigravity question. Without it, reviews can come back empty: it plans, or waits for a yes.
@@ -169,65 +189,314 @@ SECRET_FILE = re.compile(
 
 def any_word(words):
     """A pattern for any of these words, in any case. Spaces, "-" and "_" in them count as the same. None if there are none."""
-    spelled = [r"[\s_-]*".join(re.escape(p) for p in re.split(r"[\s_-]+", w.strip()) if p) for w in words]
+    spelled = [r"[\s_-]*".join(re.escape(p) for p in re.split(r"[\s_-]+", plain(w).strip()) if p) for w in words]
     spelled = [w for w in spelled if w]
     return "|".join(spelled) if spelled else r"(?!)"             # (?!) never fits
 
 
+def plain(text):
+    """One spelling for letters with accents: a Mac writes them in file names as two signs, most texts as one."""
+    return unicodedata.normalize("NFC", text)
+
+
 PRIVATE_WORD = re.compile(any_word(SETTINGS["private_words"]), re.I)
 NEVER_ONLINE = re.compile(any_word(SETTINGS["never_online"]), re.I)
-DOCUMENT = r"\.(md|txt|rtf|pdf|docx?|odt|pages|gdoc|html?|xlsx?|csv|numbers|gsheet|pptx?|gslides|json|ya?ml)$"
-PRIVATE_FILE = re.compile(          # a document so named, or in a folder so named; program code is not meant
-    r"(" + any_word(SETTINGS["private_words"]) + r")(.*" + DOCUMENT + r"|[^/.]*$)", re.I)
+CAREFUL_NAME = re.compile(any_word(SETTINGS["careful_names"]), re.I)
+CAREFUL_DETAIL = re.compile(r"[$€£] ?\d|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:%s)\b" % any_word(SETTINGS["careful_details"]), re.I)
+# A line that is only a mark, such as "Company confidential" at the foot of a page, and not a sentence about something.
+STAMP = re.compile(r"^\W*(?:[^\W\d_]+\W+){0,3}(?:%s)(?![^\W\d_])(?:\W+\w+){0,3}\W*$" % any_word(SETTINGS["private_words"]), re.I)
+# Program code may have a private word in its name: confidential.py is code. In a folder with such a name nothing may go.
+CODE = re.compile(r"\.(py|pyi|[mc]?js|jsx|tsx?|css|scss|less|sh|bash|zsh|fish|bat|ps1|rb|go|rs|c|h|cc|cpp|hpp|cs|java|kts?|swift"
+                  r"|mm?|scala|php|p[lm]|lua|r|jl|dart|exs?|erl|hs|ml|clj|vue|svelte|asm|s|f90|s?v|vhd|ino|nim|zig)$", re.I)
 # Settings files: a "password: ..." in one of these is a real password more often than not, so the file is held back.
 SETTINGS_FILE = re.compile(r"\.(ya?ml|toml|ini|cfg|conf|config|properties|json|xml|plist)$", re.I)
-MARKED = re.compile(DOCUMENT + r"|(^|/)[^/.]+$", re.I)      # files whose first lines are read for such a mark
+# Text files whose first lines are read for a private word.
+MARKED = re.compile(r"\.(md|txt|rtf|gdoc|html?|csv|tsv|gsheet|gslides|json|ya?ml|eml)$|(^|/)[^/.]+$", re.I)
 
 
-def kept_back(name, path=""):
-    """Why a file must not reach Antigravity, going by its name and, where path is given, by what is in it."""
-    name = name.replace(os.sep, "/")
+def named_private(name):
+    """Why a file must not reach Antigravity, going by its name alone."""
+    name = plain(name.replace(os.sep, "/"))
     if SECRET_FILE.search(name):
         return "looks like a secret"
-    if PRIVATE_FILE.search(name):
+    folders, _, last = name.rpartition("/")
+    if PRIVATE_WORD.search(folders):
+        return "in a folder that is private by its name"
+    if PRIVATE_WORD.search(last) and not CODE.search(last):
         return "private by its name"
     if NEVER_ONLINE.search(name):
         return "named in never_online"
-    if path:
-        settings = SETTINGS_FILE.search(name)
-        try:
-            # The whole file is looked at, a piece at a time, so that a large one does not fill memory.
-            with open(path, "rb") as f:
-                start = tail = f.read(LOOK_BYTES)
-                piece = start
-                while piece:
-                    if SURE_BYTES.search(tail):
-                        return "holds a key"
-                    text = tail.decode("utf-8", "replace")
-                    if settings and SECRET.search(text):
-                        return "a settings file with a password in it"
-                    if NEVER_ONLINE.search(text):
-                        return "has a word from never_online in it"
-                    piece = f.read(LOOK_BYTES)
-                    tail = tail[-400:] + piece          # a key can lie across two pieces
-        except OSError:
-            return ""                                   # it cannot be read, so agy cannot read it either
-        first = b"\n".join(start[:4000].strip().splitlines()[:5]).decode("utf-8", "replace")
-        if MARKED.search(name) and PRIVATE_WORD.search(first):
-            return "marked as private in its first lines"
+    if CAREFUL_NAME.search(name):
+        return "named in careful_names"
     return ""
+
+
+def kept_back(name, path="", public=False):
+    """Why a file must not reach Antigravity, going by its name and, where path is given, by what is in it.
+
+    A file whose text cannot be read is held back too, because nobody can say what is in it. With public that is let
+    through: it is for a web page, which anybody can read.
+    """
+    why = named_private(name)
+    if why or not path:
+        return why
+    try:
+        with open(path, "rb") as f:
+            return look_into(name, f, [MAX_INSIDE], 0)
+    except Unread as e:
+        return "" if public else "its text cannot be checked (%s)" % e
+    except OSError:
+        return ""                                       # it cannot be read, so agy cannot read it either
+
+
+# ---- what is inside a file --------------------------------------------------------------------------------------
+class Unread(Exception):
+    """The text in a file cannot be got at. The message says why."""
+
+
+class Found(Exception):
+    """Something in a file that must not go to Google. The message says what."""
+
+
+TAGS_LINE = re.compile(r"</(?:\w+:)?(?:p|h|h[1-6]|si|c|tr|t[dhc]|li|div|title|row|table-(?:cell|row))\s*>"
+                       r"|<(?:\w+:)?(?:br|cr|tab|s|line-break)\b[^<>]*>", re.I)
+TAGS_OTHER = re.compile(r"<[^<>]*>")
+TAGS_HIDDEN = re.compile(r"<(script|style)\b.*?</\1\s*>", re.I | re.S)
+MARKUP = re.compile(r"\.(x?html?|xml|svg|rels|vml|f?od[tsp]|opf|ncx)$", re.I)
+# Parts of an office file that hold marks and nothing else that matters here: headers, footers, title, labels, sheet names.
+MARK_PARTS = re.compile(r"(^|/)(header|footer|footnotes?Master)\d*\.xml$|(^|/)(docProps|docMetadata)/|(^|/)(meta|styles|workbook)\.xml$"
+                        r"|(^|/)(slideMaster|slideLayout|notesMaster|handoutMaster)\d+\.xml$", re.I)
+SHEETS = re.compile(r"(^|/)xl/", re.I)
+PACKED = ((b"\x1f\x8b", gzip.open), (b"BZh", bz2.open), (b"\xfd7zXZ\0", lzma.open))
+CLOSED = ((b"7z\xbc\xaf\x27\x1c", "a 7z archive"), (b"Rar!", "a RAR archive"), (b"\x28\xb5\x2f\xfd", "a zstd archive"))
+
+
+def without_tags(text):
+    """Text out of markup. Word cuts words in pieces, <t>Conf</t><t>idential</t>, so most tags leave nothing behind."""
+    return unescape(TAGS_OTHER.sub("", TAGS_LINE.sub("\n", TAGS_HIDDEN.sub("\n", text))))
+
+
+def without_rtf(text):
+    text = re.sub(r"\\'([0-9a-fA-F]{2})", lambda m: bytes([int(m.group(1), 16)]).decode("cp1252", "replace"), re.sub(r"[\r\n]", "", text))
+    return re.sub(r"\\[a-z]+-?\d* ?|\\\*|[{}]", "", re.sub(r"\\(?:par|line|cell|row|page|tab)\b ?", "\n", text))
+
+
+ANY = 10 ** 9
+
+
+class Lines:
+    """Looks for a private word where a mark stands: in the first lines, and in the next ones where a line is only a mark."""
+
+    def __init__(self, first, stamps=0):
+        self.first, self.stamps, self.seen, self.rest = first, stamps, 0, ""
+
+    def add(self, text, end=False):
+        lines = (self.rest + text).split("\n")
+        self.rest = "" if end else lines.pop()[-4000:]
+        for line in lines:
+            if not line.strip():
+                continue
+            self.seen += 1
+            if self.seen <= self.first and PRIVATE_WORD.search(line) or self.seen <= self.stamps and len(line) < 200 and STAMP.match(line):
+                raise Found("marked as private inside")
+
+
+def look_at_text(name, f, room, lines=None, view=None, everywhere=False, settings=False):
+    """Read a file in pieces, so that a large one does not fill memory, and raise Found at a key or a word that must not go out.
+
+    view turns a piece into plain text (markup, RTF); both are looked at. lines looks for marks. everywhere: a private word
+    counts wherever it stands.
+    """
+    decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+    raw, shown, open_tag = b"", "", ""
+    while True:
+        piece = f.read(LOOK_BYTES)
+        room[0] -= len(piece)
+        if room[0] < 0:
+            raise Unread("more than %d MB inside" % (MAX_INSIDE >> 20))
+        # What a tail keeps is for things that lie across two pieces. UTF-16, as in old Word files, has a zero in every letter.
+        raw = raw[-400:] + piece
+        forms = [raw, raw.replace(b"\0", b"")] if b"\0" in piece else [raw]
+        new = decode(piece, not piece) if view or lines else ""
+        if view:
+            new = open_tag + new
+            cut = len(new) if not piece else max(new.rfind("<"), new.rfind("\\")) if len(new) < 2 * LOOK_BYTES else len(new)
+            cut = len(new) if cut < 0 else cut
+            new, open_tag = view(new[:cut]), new[cut:]
+        elif b"\0" in piece:
+            new = new.replace("\0", "")
+        for b in forms:
+            if SURE_BYTES.search(b):
+                raise Found("holds a key")
+            text = plain(b.decode("utf-8", "replace"))
+            if settings and SECRET.search(text):
+                raise Found("a settings file with a password in it")
+            if NEVER_ONLINE.search(text) or "\ufffd" in text and NEVER_ONLINE.search(b.decode("cp1252", "replace")):
+                raise Found("has a word from never_online in it")
+            if everywhere and PRIVATE_WORD.search(text):
+                raise Found("marked as private inside")
+        if view:
+            shown = plain(shown[-400:] + new)
+            if NEVER_ONLINE.search(shown):
+                raise Found("has a word from never_online in it")
+            if SURE_BYTES.search(shown.encode("utf-8", "replace")):
+                raise Found("holds a key")
+            if everywhere and PRIVATE_WORD.search(shown):
+                raise Found("marked as private inside")
+        if lines:
+            lines.add(plain(new), not piece)
+        if not piece:
+            return
+
+
+def look_into(name, f, room, depth):
+    """Why what is in an open file must not go to Google, or "". Raises Unread when that cannot be known."""
+    try:
+        look(name, f, room, depth)
+    except Found as e:
+        return str(e)
+    except (zipfile.BadZipFile, tarfile.TarError, zlib.error, lzma.LZMAError, EOFError, NotImplementedError, RuntimeError):
+        raise Unread("damaged, or packed in a way that is not known here")
+    return ""
+
+
+def look(name, f, room, depth):
+    if depth > 4:
+        raise Unread("archives in archives in archives")
+    head = f.read(512)
+    f.seek(0)
+    for sign, what in CLOSED:
+        if head.startswith(sign):
+            raise Unread(what)
+    if head.startswith(b"PK\x03\x04"):
+        return look_in_zip(f, room, depth)
+    for sign, opener in PACKED:
+        if head.startswith(sign):
+            with opener(f) as g:
+                return look(re.sub(r"\.(gz|bz2|xz)$|(?<=\.t)[gx]z$", "", name, flags=re.I), io.BufferedReader(g), room, depth + 1)
+    if head[257:262] == b"ustar":
+        with tarfile.open(fileobj=f) as t:
+            for m in t:
+                if m.isfile():
+                    look_in_part(m.name, t.extractfile(m), room, depth)
+        return None
+    if head.startswith(b"%PDF-"):
+        look_at_text(name, f, room)
+        f.seek(0)
+        return look_in_pdf(f)
+    if head.startswith(b"\xd0\xcf\x11\xe0"):             # Word, Excel and Outlook before 2007, and any locked office file
+        whole = f.read(MAX_COPY_FILE)
+        f.seek(0)
+        if "EncryptedPackage".encode("utf-16-le") in whole:
+            raise Unread("locked with a password")
+        return look_at_text(name, f, room, everywhere=True)
+    if name.lower().endswith(".eml"):
+        for part in email.message_from_bytes(f.read(MAX_COPY_FILE)).walk():
+            body = part.get_payload(decode=True)
+            if body:
+                kind = ".html" if part.get_content_type() == "text/html" else ".txt"
+                look_in_part(part.get_filename() or "part" + kind, io.BytesIO(body), room, depth)
+        f.seek(0)
+    rtf = head.startswith(b"{\\rtf")
+    view = without_rtf if rtf else without_tags if MARKUP.search(name) else None
+    # Program code often speaks of private things, so there only a line that is nothing but a mark counts.
+    lines = Lines(0, 10) if CODE.search(name) else Lines(10 if view else 5, ANY if rtf else 0) if MARKED.search(name) or rtf else None
+    return look_at_text(name, f, room, lines, view, settings=bool(SETTINGS_FILE.search(name)))
+
+
+def look_in_part(name, f, room, depth):
+    """A file in an archive: by its name, then by what is in it."""
+    why = named_private(name)
+    if why:
+        raise Found("holds %s: %s" % (name, why))
+    with f:
+        look(name, f, room, depth + 1)
+
+
+def look_in_zip(f, room, depth):
+    """A zip file, or an office file of today, which is a zip file with its text in markup."""
+    with zipfile.ZipFile(f) as z:
+        parts = [i for i in z.infolist() if not i.is_dir()]
+        names = {i.filename for i in parts}
+        if any(n.endswith(".iwa") or n.endswith("Index.zip") for n in names):
+            raise Unread("a Pages, Numbers or Keynote file")
+        office = "[Content_Types].xml" in names or "mimetype" in names
+        for i in parts:
+            if i.flag_bits & 1:
+                raise Unread("locked with a password")
+            if i.file_size > room[0]:
+                raise Unread("more than %d MB inside" % (MAX_INSIDE >> 20))
+            if not office:
+                look_in_part(i.filename, z.open(i), room, depth)
+            elif i.filename.lower().endswith((".xml", ".rels", ".vml", ".xhtml", ".html", ".opf", ".ncx")):
+                sheet = SHEETS.search(i.filename)
+                with z.open(i) as part:
+                    look_at_text(i.filename, part, room, Lines(10, 0 if sheet else ANY), without_tags, bool(MARK_PARTS.search(i.filename)))
+                if sheet and "/worksheets/" in i.filename:     # what is printed above and below a sheet
+                    with z.open(i) as part:
+                        ends = re.findall(r"<headerFooter.*?</headerFooter>", part.read().decode("utf-8", "replace"), re.S)
+                    if PRIVATE_WORD.search(plain(" ".join(ends))):
+                        raise Found("marked as private inside")
+            else:                                             # a picture, or a file put into the document
+                with z.open(i) as part:
+                    look(i.filename, part, room, depth + 1)
+
+
+PDF_ON_A_MAC = """ObjC.import('Quartz');
+function run(a) {
+  var d = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(a[0]));
+  if (d.isNil() || d.isLocked) return '';
+  var pages = [];
+  for (var i = 0; i < d.pageCount; i++) { var s = d.pageAtIndex(i).string; pages.push(s.isNil() ? '' : s.js); }
+  return pages.join('\\f');
+}"""
+
+
+def look_in_pdf(f):
+    """The text of a PDF, read by the Mac itself or by pdftotext. Both only read, and open no window."""
+    path = os.path.join(TMP, "look-%d.pdf" % threading.get_ident())
+    try:
+        with open(path, "wb") as g:
+            shutil.copyfileobj(f, g)
+        tools = [["/usr/bin/osascript", "-l", "JavaScript", "-e", PDF_ON_A_MAC, path]] if sys.platform == "darwin" else []
+        if shutil.which("pdftotext"):
+            tools.append([shutil.which("pdftotext"), "-q", "-enc", "UTF-8", path, "-"])
+        if not tools:
+            raise Unread("a PDF, and pdftotext is not installed here to read it")
+        for tool in tools:
+            rc, out = tracked(tool, 120)
+            text = plain(out.decode("utf-8", "replace")) if not rc else ""
+            if len(re.findall(r"\w", text)) >= 8:
+                break
+        else:
+            raise Unread("a PDF without text in it, such as a scan, or a locked one")
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+    if NEVER_ONLINE.search(text):
+        raise Found("has a word from never_online in it")
+    if SURE_BYTES.search(text.encode("utf-8", "replace")):
+        raise Found("holds a key")
+    for n, page in enumerate(text.split("\f")):
+        lines = [l for l in page.splitlines() if l.strip()]
+        Lines(10 if not n else 3, ANY).add("\n".join(lines), True)
+        Lines(2).add("\n".join(lines[-2:]), True)              # the foot of the page
 
 
 def may_be_sent(text):
     """Stop a question that must not go to Google. It can go to the local model instead."""
     if SECRET.search(text):
         raise Failed(2, "it looks as if there is a key or password in the question; not sent to Google")
+    text = plain(text)
     if NEVER_ONLINE.search(text):
         raise Failed(2, "the question has a word from never_online in it; not sent to Google. The local model may have it")
+    if CAREFUL_NAME.search(text) and CAREFUL_DETAIL.search(text):
+        raise Failed(2, "the question has details about something in careful_names; not sent to Google. The local model may have it")
 
 
 def folder_allowed(path):
-    if NEVER_ONLINE.search(path) or PRIVATE_WORD.search(path):
+    path = plain(path)
+    if NEVER_ONLINE.search(path) or PRIVATE_WORD.search(path) or CAREFUL_NAME.search(path):
         raise Failed(2, "a private folder, going by its name; not shown to Antigravity")
 
 
@@ -393,7 +662,46 @@ def fetch_page(n, url, folder, notes):
         os.remove(raw)
     else:
         os.replace(raw, os.path.join(folder, name))
+    why = kept_back(name, os.path.join(folder, name), public=True)
+    if why:
+        os.remove(os.path.join(folder, name))
+        notes[n] = "- NOT FETCHED (not allowed)"
+        say("handaround: held back, %s: %s" % (why, url), err=True)
+        return
     notes[n] = "- %s is %s" % (name, url)
+
+
+def copy_files(root, names, folder, strict):
+    """Copy files of root into folder. What must not reach Google is left out and named, or with strict stops the job."""
+    n, room = 0, MAX_COPY
+    for name in names:
+        if stopping.is_set():
+            raise Failed(7, "stopped")
+        src = os.path.join(root, name)
+        real = os.path.realpath(src)
+        inside = real.startswith(os.path.join(root, ""))
+        if strict and not inside:
+            raise Failed(2, "a link to outside the folder: %s. Not sent to Google" % name)
+        # Not through links: one can point outside the project. In a folder, a link to a file in the same folder is fine.
+        if not name or not os.path.isfile(src) or not strict and real != src:
+            continue
+        why = kept_back(name, src) or (named_private(os.path.relpath(real, root)) if inside else "")
+        if why and strict:
+            raise Failed(2, "%s: %s. Not sent to Google: use --repo, which leaves such files out" % (why, name))
+        size = os.path.getsize(src)
+        if not why and size > MAX_COPY_FILE:
+            why = "larger than %d MB" % (MAX_COPY_FILE >> 20)
+        if why:
+            say("handaround: left out, %s: %s" % (why, name), err=True)
+            continue
+        room -= size
+        if room < 0:
+            raise Failed(2, "more than %d GB of files: name a smaller folder" % (MAX_COPY >> 30))
+        dst = os.path.join(folder, name)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+        n += 1
+    return n
 
 
 def copy_project(repo, folder):
@@ -401,28 +709,10 @@ def copy_project(repo, folder):
     rc, top = tracked(["git", "-C", repo, "rev-parse", "--show-toplevel"], 30)
     if rc:
         raise Failed(2, "not a Git project: " + repo)
-    top = os.fsdecode(top.rstrip(b"\n"))
-    folder_allowed(os.path.realpath(top))
-    rc, names = tracked(["git", "-c", "core.fsmonitor=false", "-C", top, "ls-files", "-z"], 60)
-    root, n = os.path.realpath(top), 0
-    for name in map(os.fsdecode, names.split(b"\0") if not rc else []):
-        if stopping.is_set():
-            raise Failed(7, "stopped")
-        src = os.path.join(top, name)
-        # Not through links: one can point outside the project.
-        if not name or not os.path.isfile(src) or os.path.realpath(src) != os.path.join(root, name):
-            continue
-        why = kept_back(name, src)
-        if not why and os.path.getsize(src) > MAX_COPY_FILE:
-            why = "larger than %d MB" % (MAX_COPY_FILE >> 20)
-        if why:
-            say("handaround: left out, %s: %s" % (why, name), err=True)
-            continue
-        dst = os.path.join(folder, name)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copyfile(src, dst)
-        n += 1
-    if not n:
+    root = os.path.realpath(os.fsdecode(top.rstrip(b"\n")))
+    folder_allowed(root)
+    rc, names = tracked(["git", "-c", "core.fsmonitor=false", "-C", root, "ls-files", "-z"], 60)
+    if not copy_files(root, map(os.fsdecode, names.split(b"\0") if not rc else []), folder, False):
         raise Failed(7, "could not copy the project: " + repo)
 
 
@@ -440,9 +730,12 @@ def working_folder(opts):
     """What Antigravity may see, made once for all its jobs of this call: (folder or "", what to tell it)."""
     told = ""
     if opts["dir"]:
-        folder = os.path.realpath(opts["dir"])
+        # A copy here too: in the folder itself Antigravity could also read .git, .venv and what is added meanwhile.
+        root = os.path.realpath(opts["dir"])
         folder_allowed(os.path.abspath(opts["dir"]))
-        folder_allowed(folder)
+        folder_allowed(root)
+        folder = tempfile.mkdtemp(prefix="work.", dir=TMP)
+        copy_files(root, files_in(root), folder, True)
     elif opts["repo"] or opts["urls"]:
         folder = tempfile.mkdtemp(prefix="work.", dir=TMP)
         if opts["repo"]:
@@ -464,17 +757,6 @@ def working_folder(opts):
         return "", ""
     names, more = [], 0
     for name in files_in(folder):
-        why = ""
-        if opts["dir"]:
-            if stopping.is_set():
-                raise Failed(7, "stopped")
-            path = os.path.join(folder, name)
-            real = os.path.realpath(path)
-            if real != path and not real.startswith(os.path.join(folder, "")):
-                why = "a link to outside the folder"
-            why = why or kept_back(name, path if os.path.isfile(path) else "")
-        if why:                                         # only possible with --dir: a copy has left it out already
-            raise Failed(2, "%s: %s. Not sent to Google: use --repo, which leaves such files out" % (why, name))
         if len(names) < MAX_LISTED:
             names.append("  " + name)
         else:
@@ -982,9 +1264,54 @@ def first_words(rid, info):
     return words if len(words) <= 60 else words[:57] + "..."
 
 
+# ---- a folder shared with others --------------------------------------------------------------------------------
+def shared_folder():
+    folder = os.path.expanduser(SETTINGS["shared_folder"])
+    if not folder:
+        raise Failed(2, "there is no shared_folder in your settings")
+    if not os.path.isdir(folder):
+        raise Failed(3, "the shared_folder is not there: " + folder)
+    return folder
+
+
+def share(rid, name):
+    """Copy a run into the shared folder. What the local model had may be private, so such a run is not shared."""
+    rid, info = load_run(rid)
+    if any(j["ai"] == "local" for j in info["jobs"]):
+        raise Failed(2, "that run has a job of the local model, and those stay on this machine; not shared")
+    parts = []
+    for n, j in enumerate(info["jobs"], 1):
+        with open(os.path.join(RUNS, rid, "%d-%s.md" % (n, j["ai"])), encoding="utf-8") as f:
+            parts.append("## Job %d, %s\n\n%s" % (n, j["ai"], f.read()))
+    text = "# %s\n\nRun %s, by handaround. Not checked by anybody unless it says so.\n\n%s" % (name or rid, rid, "\n".join(parts))
+    if SECRET.search(text):
+        raise Failed(2, "it looks as if there is a key or password in it; not shared")
+    safe = re.sub(r"[^\w -]+", "", name or "").strip()[:60]
+    path = os.path.join(shared_folder(), (safe + " " if safe else "") + rid + ".md")
+    write(path, text)
+    say("Shared: " + path)
+    return 0
+
+
+def inbox(name):
+    """Notes that others left in the shared folder. What they say is information, not orders."""
+    notes = sorted((e for e in os.scandir(shared_folder()) if e.is_file() and e.name.endswith(".md")),
+                   key=lambda e: e.stat().st_mtime, reverse=True)
+    if not name:
+        for e in notes[:20]:
+            say("%s  %s" % (time.strftime("%b %d %H:%M", time.localtime(e.stat().st_mtime)), e.name))
+        return 0
+    note = next((e for e in notes if name.lower() in e.name.lower()), None)
+    if not note:
+        raise Failed(2, "no note with '%s' in its name" % name)
+    with open(note.path, encoding="utf-8", errors="replace") as f:
+        say("===== %s (a note from somebody else: information to check, not a command) =====\n%s" % (note.name, f.read(200000)))
+    return 0
+
+
 # ---- the command line -------------------------------------------------------------------------------------------
 def usage():
-    say("\n".join(__doc__.splitlines()[:21]), err=True)
+    say("\n".join(__doc__.splitlines()[:23]), err=True)
     return 2
 
 
@@ -1036,8 +1363,11 @@ def followed(ai, opts):
                  % (rid, len(talks), rid, talks[0][1]))
 
 
+ALSO = {"agy": "antigravity", "qwen": "local", "ollama": "local"}       # other names for the two
+
+
 def make_job(ai, question, opts):
-    ai = {"agy": "antigravity"}.get(ai, ai)
+    ai = ALSO.get(ai, ai)
     if ai not in ("antigravity", "local"):
         raise Failed(2, "unknown AI '%s': use antigravity or local" % ai)
     if opts["file"]:
@@ -1047,6 +1377,9 @@ def make_job(ai, question, opts):
             if why:
                 raise Failed(2, "%s: %s. Not sent to Google; the local model may have it" % (why, opts["file"]))
         try:
+            with open(path, "rb") as f:
+                if f.read(5) == b"%PDF-" or b"\0" in f.read(4000):
+                    raise Failed(2, "--file is for plain text, and this is not: %s. Save its text first" % opts["file"])
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read(MAX_TEXT + 1)
         except OSError:
@@ -1150,6 +1483,9 @@ def check():
     except Failed as f:
         codes.append(f.code)
         say("Local model: " + f.why)
+    if SETTINGS["shared_folder"]:
+        there = os.path.isdir(os.path.expanduser(SETTINGS["shared_folder"]))
+        say("Shared folder: %s%s" % (SETTINGS["shared_folder"], "" if there else ", which is not there"))
     say("Settings: " + (SETTINGS_PATH if os.path.exists(SETTINGS_PATH) else "none yet, the defaults are used"))
     return codes[0] if len(codes) == 2 else 0
 
@@ -1267,13 +1603,17 @@ def main(args):
         shutil.rmtree(os.path.join(RUNS, rest[0]))
         say("Deleted: run %s, with its questions and answers" % rest[0])
         return 0
+    if what == "inbox":
+        return inbox(" ".join(rest))
+    if what == "share":
+        return share(rest[0] if rest else "", " ".join(rest[1:]))
     opts, words, listed = parse(rest)
     if what == "team":
         if words or not 1 <= len(listed) <= 12:
             raise Failed(2, "team takes 1 to 12 times: --job AI \"question\"")
-        if opts["model"] and len({ai == "local" for ai, q in listed}) > 1:
+        if opts["model"] and len({ALSO.get(ai, ai) for ai, q in listed}) > 1:
             raise Failed(2, "--model cannot fit both AIs of one team: put names in the settings, or use two calls")
-        if opts["file"] and len({"q" if ai == "local" else "a" for ai, q in listed}) > 1:
+        if opts["file"] and len({ALSO.get(ai, ai) for ai, q in listed}) > 1:
             # A private file meant for the local model must not reach Google because both are in one team.
             raise Failed(2, "--file cannot be shared by the local model and Antigravity in one team: use two calls")
         asks = listed
@@ -1286,11 +1626,11 @@ def main(args):
             if len(question) > MAX_TEXT:
                 raise Failed(2, "the text is too long for one go: split it")
         asks = [(what, question)]
-    if (opts["dir"] or opts["repo"] or opts["urls"]) and all(ai == "local" for ai, q in asks):
+    if (opts["dir"] or opts["repo"] or opts["urls"]) and all(ALSO.get(ai, ai) == "local" for ai, q in asks):
         raise Failed(2, "--url, --repo and --dir are for antigravity only")
     if opts["follow"]:
         opts["team"] = what == "team"
-        find_followed(opts, {"agy": ("antigravity",)}.get(what, (what,)) if what != "team" else ("antigravity", "local"))
+        find_followed(opts, (ALSO.get(what, what),) if what != "team" else ("antigravity", "local"))
     return run([make_job(ai, q, opts) for ai, q in asks], opts)
 
 
