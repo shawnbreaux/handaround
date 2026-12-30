@@ -12,6 +12,7 @@ only things kept, and there are a dozen of them.
 FOR ANOTHER NAME OR OTHER HELPERS: change texts.json, run capture.py, then this. A text that no longer fits its place
 stops the run and says which one, so nothing is ever cut off without notice.
 """
+
 import argparse
 import json
 import os
@@ -21,25 +22,30 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-W, H, FPS = 1280, 720, 24          # everything below is measured on a 1280 x 720 page
-S = 2                              # drawn at twice that size, so that edges are smooth
+W, H, FPS = 1280, 720, 24  # everything below is measured on a 1280 x 720 page
+S = 2  # drawn at twice that size, so that edges are smooth
 GIF_W, GIF_FPS = 960, 10
 
+# The two helpers keep their colour through the whole film. Every colour stands out enough on its ground to be read, and
+# no meaning hangs on the colour alone.
 PAPER, CARD, LINE, INK, SOFT = "#EEF1EC", "#FFFFFF", "#CDD5CC", "#17231E", "#53635B"
 SLATE, SLATE_TEXT, SLATE_SOFT = "#17231E", "#EAF1EC", "#93A79C"
 ONLINE, LOCAL, GOOD, BAD = "#2B62C4", "#B4550C", "#1D7A4C", "#B3303A"
 ONLINE_ON_DARK, LOCAL_ON_DARK = "#8DB6FF", "#FFB170"
 
+# FONT_FILES: from a kind such as "bold" to its file, set by main(). FONTS: what is loaded so far.
 FONT_FILES, FONTS = {}, {}
 
 
 def font(kind, size):
+    """A font in a size, loaded once and then kept. Loading one for every text would take most of the time."""
     if (kind, size) not in FONTS:
         FONTS[kind, size] = ImageFont.truetype(FONT_FILES[kind], round(size * S))
     return FONTS[kind, size]
 
 
 def ease(x):
+    """How far a movement has come at x (0 to 1): fast at first, then slower, so that nothing stops with a jerk."""
     x = min(1.0, max(0.0, x))
     return 1 - (1 - x) ** 3
 
@@ -48,9 +54,11 @@ class Page:
     """Drawing in page measures; the doubling happens only here."""
 
     def __init__(self, image):
+        """image is the one picture that everything is drawn on."""
         self.d = ImageDraw.Draw(image)
 
     def width(self, text, kind, size):
+        """How wide a text will be. Needed before drawing, to see whether it fits."""
         return self.d.textlength(text, font=font(kind, size)) / S
 
     def text(self, x, y, text, kind="sans", size=30, fill=INK, room=None):
@@ -60,6 +68,7 @@ class Page:
         self.d.text((x * S, (y + size) * S), text, font=font(kind, size), fill=fill, anchor="ls")
 
     def wrap(self, text, kind, size, room):
+        """A text cut into lines that fit the room. Its own line ends are kept."""
         lines = []
         for part in text.split("\n"):
             line = ""
@@ -78,7 +87,7 @@ class Page:
         if len(lines) * step > height + size * 0.42:
             sys.exit("This text is too long for its place, shorten it in texts.json: " + text)
         for line in lines:
-            shown = line if letters is None else line[:max(0, letters)]
+            shown = line if letters is None else line[: max(0, letters)]
             self.text(x, y, shown, kind, size, fill)
             if letters is not None:
                 letters -= len(line) + 1
@@ -86,9 +95,11 @@ class Page:
         return y
 
     def box(self, x, y, w, h, fill=CARD, edge=None, r=14, thick=2):
+        """A box with round corners, filled, with an edge if a colour is given for it."""
         self.d.rounded_rectangle([x * S, y * S, (x + w) * S, (y + h) * S], r * S, fill, edge, thick * S if edge else 0)
 
     def line(self, points, fill, thick):
+        """A line through these points. Its bends are round."""
         self.d.line([(x * S, y * S) for x, y in points], fill=fill, width=round(thick * S), joint="curve")
 
     def mark(self, x, y, ok):
@@ -101,12 +112,14 @@ class Page:
             self.line([(x + 30, y + 14), (x + 14, y + 30)], CARD, 5)
 
     def lock(self, x, y, fill):
+        """A small padlock beside a file that is held back, for those who do not read the words."""
         self.d.arc([(x + 5) * S, y * S, (x + 23) * S, (y + 22) * S], 180, 360, fill, 4 * S)
         self.box(x, y + 11, 28, 20, fill, r=4)
 
 
 # ---- the scenes: each draws itself for the time t, in seconds since it began --------------------------------------
 def caption(p, t, n):
+    """The number and heading of a scene."""
     p.box(64, 50, 58, 58, INK, r=29)
     w = p.width(str(n), "bold", 34)
     p.text(93 - w / 2, 57, str(n), "bold", 34, PAPER)
@@ -114,16 +127,18 @@ def caption(p, t, n):
 
 
 def scene_title(p, s, t, c):
+    """The name, and one line that becomes two side by side: the whole idea in one picture."""
     p.text(96, 176, t["name"], "monobold", 150, INK, room=W - 190)
     p.text(100, 376, t["title"], "bold", 42, INK, room=W - 200)
     p.text(100, 446, t["subtitle"], "sans", 30, SOFT, room=W - 200)
-    p.box(100, 536, 330, 14, INK, r=7)                       # one line that becomes two, side by side
+    p.box(100, 536, 330, 14, INK, r=7)  # one line that becomes two, side by side
     p.box(450, 522, 330, 14, ONLINE, r=7)
     p.box(450, 550, 330, 14, LOCAL, r=7)
     p.box(800, 536, 330, 14, GOOD, r=7)
 
 
 def scene_ask(p, s, t, c):
+    """What the person asks for, letter by letter as if it were typed."""
     caption(p, t, 1)
     p.box(64, 190, W - 128, 330, CARD, LINE)
     p.text(108, 222, t["you"], "bold", 30, SOFT)
@@ -131,10 +146,14 @@ def scene_ask(p, s, t, c):
 
 
 def scene_split(p, s, t, c):
+    """The one command with its two jobs, then who gets them."""
     caption(p, t, 2)
     p.box(64, 170, W - 128, 270, SLATE)
     lines = [[("$ ", SLATE_SOFT), (t["name"] + " team", SLATE_TEXT), (" --repo " + t["project"], SLATE_TEXT)]]
-    for who, colour, q in (("online", ONLINE_ON_DARK, t["online_question"]), ("local", LOCAL_ON_DARK, t["local_question"] + " ...")):
+    for who, colour, q in (
+        ("online", ONLINE_ON_DARK, t["online_question"]),
+        ("local", LOCAL_ON_DARK, t["local_question"] + " ..."),
+    ):
         lines.append([("    --job ", SLATE_TEXT), (t[who]["job"], colour), (' "%s"' % q, SLATE_TEXT)])
     for n, parts in enumerate(lines):
         if s < 0.3 + n * 1.1:
@@ -153,6 +172,7 @@ def scene_split(p, s, t, c):
 
 
 def scene_private(p, s, t, c):
+    """Which files go to Google. The two private ones stay, with the reason in the script's own words."""
     caption(p, t, 3)
     p.box(64, 160, 640, 480, CARD, LINE)
     p.text(96, 176, t["kept_label"], "bold", 32, INK, room=570)
@@ -165,14 +185,14 @@ def scene_private(p, s, t, c):
             held = s > 2.6
             p.box(92, y, 584, 86, "#FBEBDD" if held else PAPER, LOCAL if held else LINE, r=10, thick=3 if held else 2)
             p.text(116, y + (8 if held else 24), name, "mono", 28, INK, room=480)
-            if held:                                          # the script's own words
+            if held:  # the script's own words
                 p.text(116, y + 45, "left out, " + why, "sans", 25, LOCAL, room=490)
                 p.lock(626, y + 26, LOCAL)
         else:
             p.box(92, y, 584, 86, PAPER, LINE, r=10)
             p.text(116, y + 24, name, "mono", 28, INK, room=530)
             at = ease((s - 0.8 - 0.35 * sent) / 0.9)
-            if at > 0:                                        # a copy glides over; the file itself stays
+            if at > 0:  # a copy glides over; the file itself stays
                 x, to_y = 92 + (780 - 92) * at, y + (236 + sent * 98 - y) * at
                 p.box(x, to_y, 408, 86, "#E4ECFA", ONLINE, r=10, thick=3)
                 p.text(x + 24, to_y + 24, name, "mono", 28, INK, room=360)
@@ -180,6 +200,7 @@ def scene_private(p, s, t, c):
 
 
 def scene_together(p, s, t, c):
+    """Both helpers at work side by side, with the times and the words that capture.json has from the real run."""
     caption(p, t, 4)
     for n, (who, colour, bright) in enumerate((("online", ONLINE, ONLINE_ON_DARK), ("local", LOCAL, LOCAL_ON_DARK))):
         x, w = 64 + n * 588, 564
@@ -196,7 +217,7 @@ def scene_together(p, s, t, c):
                     mine = (", %s, " % t[who]["job"]) in l["text"]
                 if mine:
                     lines.append(l)
-        if s < lines[0]["at"]:                                # still working: a bar that runs, and the seconds
+        if s < lines[0]["at"]:  # still working: a bar that runs, and the seconds
             p.text(x + 28, 286, "working, %d s" % s, "mono", 28, bright)
             p.box(x + 28, 340, w - 56, 14, "#33443C", r=7)
             at = (s * 0.55) % 1.0
@@ -209,6 +230,7 @@ def scene_together(p, s, t, c):
 
 
 def scene_check(p, s, t, c):
+    """The two findings, one right and one wrong. This is why somebody has to check the answers."""
     caption(p, t, 5)
     for n, k in enumerate(t["checks"]):
         y = 160 + n * 162
@@ -222,6 +244,7 @@ def scene_check(p, s, t, c):
 
 
 def scene_answer(p, s, t, c):
+    """What the person gets in the end."""
     caption(p, t, 6)
     p.box(64, 160, W - 128, 480, CARD, GOOD, thick=4)
     p.text(108, 188, t["boss"], "bold", 32, GOOD)
@@ -231,11 +254,20 @@ def scene_answer(p, s, t, c):
     p.text(108, 584, t["credit"], "sans", 28, SOFT, room=W - 216)
 
 
-SCENES = [(scene_title, 3.5), (scene_ask, 5.0), (scene_split, 6.0), (scene_private, 7.0), (scene_together, 11.5),
-          (scene_check, 8.0), (scene_answer, 7.0)]
+# How long each scene stays, in seconds: long enough to read it without haste.
+SCENES = [
+    (scene_title, 3.5),
+    (scene_ask, 5.0),
+    (scene_split, 6.0),
+    (scene_private, 7.0),
+    (scene_together, 11.5),
+    (scene_check, 8.0),
+    (scene_answer, 7.0),
+]
 
 
 def main():
+    """Draw all scenes and write the video, or with --look a few pictures of each."""
     a = argparse.ArgumentParser()
     a.add_argument("--texts", default=os.path.join(HERE, "texts.json"))
     a.add_argument("--capture", default=os.path.join(HERE, "capture.json"))
@@ -252,10 +284,11 @@ def main():
     with open(a.capture, encoding="utf-8") as f:
         c = json.load(f)
 
-    image = Image.new("RGB", (W * S, H * S))                 # the one picture, drawn over again and again
+    image = Image.new("RGB", (W * S, H * S))  # the one picture, drawn over again and again
     page, mp4 = Page(image), a.out + ".mp4"
 
     def draw(scene, s):
+        """Draw one moment of a scene over whatever the picture shows now."""
         page.d.rectangle([0, 0, W * S, H * S], fill=PAPER)
         scene(page, s, t, c)
         page.text(64, 672, t["footer"], "sans", 24, SOFT, room=W - 128)
@@ -267,24 +300,67 @@ def main():
                 draw(scene, seconds * part)
                 image.resize((W, H), Image.LANCZOS).save(os.path.join(a.look, "%d-%03d.png" % (n, part * 100)))
         return
+    # No sound track at all. yuv420p and faststart let the film play in every browser, and begin before it has all
+    # arrived.
     ff = subprocess.Popen(
-        ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W * S, H * S),
-         "-r", str(FPS), "-i", "-", "-vf", "scale=1920:1080:flags=lanczos,format=yuv420p", "-c:v", "libx264", "-preset",
-         "slow", "-crf", "20", "-movflags", "+faststart", mp4], stdin=subprocess.PIPE)
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            "%dx%d" % (W * S, H * S),
+            "-r",
+            str(FPS),
+            "-i",
+            "-",
+            "-vf",
+            "scale=1920:1080:flags=lanczos,format=yuv420p",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "slow",
+            "-crf",
+            "20",
+            "-movflags",
+            "+faststart",
+            mp4,
+        ],
+        stdin=subprocess.PIPE,
+    )
     try:
         for scene, seconds in SCENES:
             for i in range(round(seconds * FPS)):
                 draw(scene, i / FPS)
                 ff.stdin.write(image.tobytes())
     finally:
+        # Closing the pipe is what tells ffmpeg that the film is complete. Also after a fault, or it would wait for
+        # ever.
         ff.stdin.close()
         if ff.wait():
             sys.exit("ffmpeg could not write the video")
     # The GIF: one set of colours for the whole film, and only what changes from picture to picture is stored.
     subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-i", mp4, "-filter_complex",
-         "fps=%d,scale=%d:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=full[p];"
-         "[b][p]paletteuse=dither=none:diff_mode=rectangle" % (GIF_FPS, GIF_W), "-loop", "0", a.out + ".gif"], check=True)
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-i",
+            mp4,
+            "-filter_complex",
+            "fps=%d,scale=%d:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=full[p];"
+            "[b][p]paletteuse=dither=none:diff_mode=rectangle" % (GIF_FPS, GIF_W),
+            "-loop",
+            "0",
+            a.out + ".gif",
+        ],
+        check=True,
+    )
     for end in (".mp4", ".gif"):
         print("%s  %.2f MB" % (os.path.normpath(a.out + end), os.path.getsize(a.out + end) / 1e6))
 

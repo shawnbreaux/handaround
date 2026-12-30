@@ -3,62 +3,62 @@
   "shopping.py",
   "recipes.json",
   "passwords.txt",
-  "budget-confidential.md"
+  "party-plan.docx"
  ],
  "kept_back": {
-  "budget-confidential.md": "private by its name",
+  "party-plan.docx": "marked as private inside",
   "passwords.txt": "looks like a secret"
  },
  "lines": [
   {
-   "at": 0.15,
+   "at": 0.12,
    "on": "err",
-   "text": "handaround: left out, private by its name: budget-confidential.md"
+   "text": "handaround: left out, marked as private inside: party-plan.docx"
   },
   {
-   "at": 0.15,
+   "at": 0.12,
    "on": "err",
    "text": "handaround: left out, looks like a secret: passwords.txt"
   },
   {
-   "at": 2.58,
+   "at": 2.57,
    "on": "out",
    "text": "===== job 2, local, 2.5 s ====="
   },
   {
-   "at": 2.58,
+   "at": 2.57,
    "on": "out",
    "text": "Jo, dinner is at ours Saturday at six. Please bring a salad. Dad will drive you home."
   },
   {
-   "at": 2.58,
+   "at": 2.57,
    "on": "out",
    "text": "Answered by: qwen3:8b, on this machine"
   },
   {
-   "at": 6.19,
+   "at": 6.14,
    "on": "out",
    "text": "===== job 1, antigravity, 6.1 s ====="
   },
   {
-   "at": 6.19,
+   "at": 6.14,
    "on": "out",
    "text": "1. shopping.py, line 6: the loop stops one early, so the last recipe is missed."
   },
   {
-   "at": 6.19,
+   "at": 6.14,
    "on": "out",
    "text": "2. shopping.py, line 12: save() never closes its file."
   },
   {
-   "at": 6.19,
+   "at": 6.14,
    "on": "out",
    "text": "Answered by: Antigravity, its default model"
   },
   {
-   "at": 6.19,
+   "at": 6.14,
    "on": "err",
-   "text": "Run 20261229-181920-2523, 6 s. Again: handaround show 20261229-181920-2523"
+   "text": "Run 20261230-104812-807f, 6 s. Again: handaround show 20261230-104812-807f"
   }
  ]
 }

@@ -7,9 +7,9 @@
 
 You need at least one of the two, not both.
 
-![A 48-second demonstration. One request is split between Antigravity and a local model, two private files are held back, both work side by side, and Claude checks their answers and drops a wrong one.](docs/handaround.gif)
+[![A 48-second video without sound. One request is split between Antigravity and a local model, a password file and a Word file marked confidential are held back, both work side by side, and Claude checks their answers and drops a wrong one.](docs/handaround.gif)](docs/handaround.mp4)
 
-<sub>A demonstration. The project and the AIs' answers are made up and the waiting is shortened; what is held back, the job headings and the "Answered by" lines come from a run of the real script. Also as a [sharper MP4](docs/handaround.mp4).</sub>
+<sub>A demonstration. The project and the AIs' answers are made up and the waiting is shortened; what is held back, the job headings and the "Answered by" lines come from a run of the real script. The [sharper MP4](docs/handaround.mp4) can be paused. Neither has sound.</sub>
 
 ## Why another one
 
@@ -134,10 +134,11 @@ With no `local_models` it takes the largest chat model that leaves 6 GB of your 
 
 | | How |
 |---|---|
-| The script itself | 90 tests with stand-ins for both AIs, on Linux with Python 3.9, 3.11, 3.12, 3.13 and 3.14 |
+| The script itself | 91 tests with stand-ins for both AIs, on Linux with Python 3.9, 3.11, 3.12, 3.13 and 3.14 |
 | The steps under "Set it up" | Followed in an empty home folder on Linux, with no helper, with only a local model and with only Antigravity (stand-ins) |
-| On a Mac, December 30, 2026 | The same 90 tests with Python 3.9, `setup --claude` and `--undo` in an empty home folder, then a run with the real helpers on made-up text: Antigravity, and Qwen (`qwen4:35b-a3b`) in Ollama 0.40 |
+| On a Mac, December 30, 2026 | The same 91 tests with Python 3.9, `setup --claude` and `--undo` in an empty home folder, then a run with the real helpers on made-up text: Antigravity, and Qwen (`qwen4:35b-a3b`) in Ollama 0.40 |
 | What that run showed | Word, RTF and PDF files with "Confidential" inside and a settings file with a password stayed on the Mac, and the same files without a mark went along. Antigravity found 4 of 4 mistakes in a small project. Qwen found 15 of 16 planted mistakes and 6 of 6 facts for a summary, got two follow-up questions right and found a line at the top of a text of 95,000 characters. One run, so take it as "it works", not as a score |
+| Memory | It reads files in pieces: looking through a 250 MB text took about 40 MB of memory, Python included. A hundred files later nothing was left behind, in memory or open |
 | A review by another AI | Antigravity read the whole script on December 30, 2026, with the question how something private could still get out. It named 25 points. The real ones are fixed, each with a test |
 | Large AIs | On December 29, 2026, a code review and a follow-up with each of gpt-oss 120b, Qwen3-Coder-Next 80b, Ripple Preview 65b and DeepSeek-R1 70b, on a rented 80 GB card. All eight answers came back. Ripple took seven minutes for its review |
 | Which AI finds the most mistakes | Eleven AIs, 439 planted mistakes: [the results](docs/which-ai.md). With `--think`, gpt-oss 120b found 92%, Qwen3.8 27b 90% and Qwen4 35b 87% |
