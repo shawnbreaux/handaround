@@ -305,7 +305,7 @@ class T(unittest.TestCase):
         for wait in (0.25, 0.4, 0.6):
             r = subprocess.Popen([sys.executable, "-I", ASK, "team", "--repo", p, "--job", "antigravity", "HANG", "--job", "antigravity", "HANG"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(wait); r.terminate(); self.assertIn(r.wait(15), (143, -15));     # -15: a slow computer had not even begun it
-             time.sleep(0.3); self.assertEqual(gone(), []); self.assertEqual(left(), "")
+            time.sleep(0.3); self.assertEqual(gone(), []); self.assertEqual(left(), "")
         self.assertEqual(subprocess.run(["pgrep", "-f", self.d.name], capture_output=True, text=True).stdout, "")
     def test_bad_pages_and_big_files(self):
         s = open(ASK, encoding="utf-8").read(); g = {"__name__": "x", "__file__": ASK}; exec(compile(s, ASK, "exec"), g); f = g["plain_text"]
