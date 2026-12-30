@@ -1654,11 +1654,11 @@ def main(args):
 
 if __name__ == "__main__":
     os.umask(0o077)
-    TMP = tempfile.mkdtemp(prefix="handaround.")
-    code = 7
+    TMP, code = "", 7
     try:
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(s, stop_all)
+        TMP = tempfile.mkdtemp(prefix="handaround.")        # after the line above, so that a stop always clears it away
         code = main(sys.argv[1:])
     except Failed as f:
         print("handaround: " + f.why, file=sys.stderr)
@@ -1668,5 +1668,6 @@ if __name__ == "__main__":
         code = 0
     finally:
         stop_all()
-        shutil.rmtree(TMP, ignore_errors=True)
+        if TMP:
+            shutil.rmtree(TMP, ignore_errors=True)
     sys.exit(code)
