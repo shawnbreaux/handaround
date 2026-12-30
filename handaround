@@ -63,6 +63,7 @@ Follow-ups with local models were inspired by omnitrix (github.com/MdHashim1011/
 import bz2
 import codecs
 import email
+import email.header
 import gzip
 import io
 import json
@@ -187,19 +188,24 @@ SECRET_FILE = re.compile(
     r"|.*(secret|credential|password|token)[^/]*\.(json|ya?ml|toml|txt|ini|env))$", re.I)
 
 
+NOT_SHOWN = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")    # soft hyphens, spaces without a width and the like
+
+
 def any_word(words):
-    """A pattern for any of these words, in any case. Spaces, "-" and "_" in them count as the same. None if there are none."""
-    spelled = [r"[\s_-]*".join(re.escape(p) for p in re.split(r"[\s_-]+", plain(w).strip()) if p) for w in words]
+    """A pattern for any of these words. Spaces, dashes and "_" in them count as the same. One that never fits if there are none."""
+    spelled = [r"[\s_\u2010-\u2015-]*".join(re.escape(p) for p in re.split(r"[\s_-]+", plain(w).strip()) if p) for w in words]
     spelled = [w for w in spelled if w]
-    return "|".join(spelled) if spelled else r"(?!)"             # (?!) never fits
+    return "|".join(spelled) if spelled else r"(?!)"
 
 
 def plain(text):
-    """One spelling for letters with accents: a Mac writes them in file names as two signs, most texts as one."""
-    return unicodedata.normalize("NFC", text)
+    """One spelling: letters with accents as one sign (a Mac writes two in file names), and no signs that cannot be seen."""
+    return NOT_SHOWN.sub("", unicodedata.normalize("NFC", text))
 
 
-PRIVATE_WORD = re.compile(any_word(SETTINGS["private_words"]), re.I)
+# The second part is for headings with their letters set apart: C O N F I D E N T I A L.
+PRIVATE_WORD = re.compile(any_word(SETTINGS["private_words"]) + "".join(
+    "|" + r"[ .]".join(map(re.escape, re.sub(r"[\s_-]", "", w))) for w in SETTINGS["private_words"] if len(w) > 5), re.I)
 NEVER_ONLINE = re.compile(any_word(SETTINGS["never_online"]), re.I)
 CAREFUL_NAME = re.compile(any_word(SETTINGS["careful_names"]), re.I)
 CAREFUL_DETAIL = re.compile(r"[$€£] ?\d|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:%s)\b" % any_word(SETTINGS["careful_details"]), re.I)
@@ -210,8 +216,6 @@ CODE = re.compile(r"\.(py|pyi|[mc]?js|jsx|tsx?|css|scss|less|sh|bash|zsh|fish|ba
                   r"|mm?|scala|php|p[lm]|lua|r|jl|dart|exs?|erl|hs|ml|clj|vue|svelte|asm|s|f90|s?v|vhd|ino|nim|zig)$", re.I)
 # Settings files: a "password: ..." in one of these is a real password more often than not, so the file is held back.
 SETTINGS_FILE = re.compile(r"\.(ya?ml|toml|ini|cfg|conf|config|properties|json|xml|plist)$", re.I)
-# Text files whose first lines are read for a private word.
-MARKED = re.compile(r"\.(md|txt|rtf|gdoc|html?|csv|tsv|gsheet|gslides|json|ya?ml|eml)$|(^|/)[^/.]+$", re.I)
 
 
 def named_private(name):
@@ -262,7 +266,7 @@ TAGS_LINE = re.compile(r"</(?:\w+:)?(?:p|h|h[1-6]|si|c|tr|t[dhc]|li|div|title|ro
                        r"|<(?:\w+:)?(?:br|cr|tab|s|line-break)\b[^<>]*>", re.I)
 TAGS_OTHER = re.compile(r"<[^<>]*>")
 TAGS_HIDDEN = re.compile(r"<(script|style)\b.*?</\1\s*>", re.I | re.S)
-MARKUP = re.compile(r"\.(x?html?|xml|svg|rels|vml|f?od[tsp]|opf|ncx)$", re.I)
+MARKUP = re.compile(r"\.(x?html?|xml|svg|drawio|rels|vml|f?od[tsp]|opf|ncx)$", re.I)
 # Parts of an office file that hold marks and nothing else that matters here: headers, footers, title, labels, sheet names.
 MARK_PARTS = re.compile(r"(^|/)(header|footer|footnotes?Master)\d*\.xml$|(^|/)(docProps|docMetadata)/|(^|/)(meta|styles|workbook)\.xml$"
                         r"|(^|/)(slideMaster|slideLayout|notesMaster|handoutMaster)\d+\.xml$", re.I)
@@ -297,7 +301,8 @@ class Lines:
             if not line.strip():
                 continue
             self.seen += 1
-            if self.seen <= self.first and PRIVATE_WORD.search(line) or self.seen <= self.stamps and len(line) < 200 and STAMP.match(line):
+            if self.seen <= self.first and PRIVATE_WORD.search(line) or self.seen <= self.stamps and len(line) < 400 \
+                    and any(map(STAMP.match, re.split(r"\.\s+|\|", line))):
                 raise Found("marked as private inside")
 
 
@@ -394,7 +399,11 @@ def look(name, f, room, depth):
             raise Unread("locked with a password")
         return look_at_text(name, f, room, everywhere=True)
     if name.lower().endswith(".eml"):
-        for part in email.message_from_bytes(f.read(MAX_COPY_FILE)).walk():
+        mail = email.message_from_bytes(f.read(MAX_COPY_FILE))
+        subject = "".join(t.decode(c or "utf-8", "replace") if isinstance(t, bytes) else t
+                          for t, c in email.header.decode_header(mail.get("Subject") or ""))
+        look_at_text(name, io.BytesIO(subject.encode("utf-8", "replace")), room, Lines(10))
+        for part in mail.walk():
             body = part.get_payload(decode=True)
             if body:
                 kind = ".html" if part.get_content_type() == "text/html" else ".txt"
@@ -403,7 +412,9 @@ def look(name, f, room, depth):
     rtf = head.startswith(b"{\\rtf")
     view = without_rtf if rtf else without_tags if MARKUP.search(name) else None
     # Program code often speaks of private things, so there only a line that is nothing but a mark counts.
-    lines = Lines(0, 10) if CODE.search(name) else Lines(10 if view else 5, ANY if rtf else 0) if MARKED.search(name) or rtf else None
+    # A notebook has its first text some way down, in JSON.
+    first = 0 if CODE.search(name) else 30 if name.lower().endswith(".ipynb") else 10 if view else 5
+    lines = Lines(first, ANY if rtf else 10)
     return look_at_text(name, f, room, lines, view, settings=bool(SETTINGS_FILE.search(name)))
 
 

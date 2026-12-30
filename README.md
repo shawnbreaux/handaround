@@ -85,7 +85,7 @@ It checks this by itself, before anything goes out:
 - **Files and folders you call private.** The word "confidential" is enough. Add your own words under `private_words`. It counts:
   - in the name of a folder: then nothing in that folder goes out,
   - in the name of a file, unless it is program code,
-  - in the first lines of a text, a web page or a mail, or as a line of its own near the top of program code,
+  - in the first lines of any text, a web page or a mail, or as a line of its own near the top of program code,
   - in Word, Excel, PowerPoint and OpenDocument files: at the top, in headers, footers, watermarks, sheet names, slides and labels,
   - in PDF files: at the top, and at the top or foot of any page.
 - **Anything with a word from `never_online`,** a list that starts empty. A client's or a project's name fits there. It counts anywhere in a question, a name or a file.
@@ -134,7 +134,7 @@ With no `local_models` it takes the largest chat model that leaves 6 GB of your 
 
 | | How |
 |---|---|
-| The script itself | 82 tests with stand-ins for both AIs, on Linux with Python 3.9, 3.11, 3.12, 3.13 and 3.14 |
+| The script itself | 83 tests with stand-ins for both AIs, on Linux with Python 3.9, 3.11, 3.12, 3.13 and 3.14 |
 | The steps under "Set it up" | Followed in an empty home folder on Linux, with no helper, with only a local model and with only Antigravity (stand-ins) |
 | On a Mac, December 29, 2026 | All of the tests of that day with Python 3.9, then a run with the real helpers on made-up text: Antigravity, and Qwen (`qwen4:35b-a3b`) in Ollama 0.40 |
 | What that run showed | Qwen found 29 of 32 planted mistakes in small pieces of code and 6 of 6 facts for a summary, and got two follow-up questions right. It found a line at the top of a text of 95,000 characters. Antigravity found 4 of 4 mistakes in a small project, and the settings file with a password in it was held back. One run, so take it as "it works", not as a score |

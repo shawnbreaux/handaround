@@ -349,6 +349,13 @@ class T(unittest.TestCase):
         o("master.pptx", ppt__slides__slide1="<a:p><a:t>Plan</a:t></a:p>", ppt__slideMasters__slideMaster1="<a:t>Confidential</a:t>"); o("client.docx", word__document=W(*["line"] * 90, "for Maple Farm only"))
         o("key.docx", word__document=W("the key is ghp_" + "a1" * 18)); o("talks.docx", word__document=W(*["line"] * 20, "We keep all that customers tell us confidential and never pass it on to others.")); o("ok.xlsx", xl__workbook="<sheets/>", xl__sharedStrings="<si><t>apples</t></si>")
         got, said = self.sent(d); self.assertEqual(got, {"ok.txt", "talks.docx", "ok.xlsx"}, said); self.assertEqual(said.count("left out"), 13, said)
+    def test_marks_in_every_kind_of_text(self):
+        """However it is written, a mark or a name is seen; talk about such things is not taken for one."""
+        d = self.project(**{"ok.txt": "x", "a.log": "Confidential\n", "b.sql": "-- Confidential\nselect 1;\n", "c.xml": "<d><t>Confidential</t></d>", "d.tex": "\\title{Confidential}\n", "e.ipynb": json.dumps({"cells": [{"source": ["# Confidential\n"]}]}, indent=1),
+                            "f.txt": "C O N F I D E N T I A L\n", "g.py": "# Copyright Example Inc. All rights reserved. Confidential.\n", "h.txt": "a\nb\nc\nd\ne\nf\nCompany confidential\n", "i.txt": "Maple\u2011Farm", "j.txt": "Maple\u00a0Farm", "k.txt": "Map\u00adle Farm", "l.html": "<b>Maple</b><br>Farm",
+                            "m.eml": "Subject: =?utf-8?B?%s?=\n\nhi" % base64.b64encode(b"Confidential").decode(), "n.eml": "Content-Transfer-Encoding: quoted-printable\n\nMaple=\n Farm",
+                            "ok.md": "# A tool\n\nWhat it does\n\nIt helps\n\nIt keeps\n\nfast\n\n- keeps files that somebody has marked as confidential on your own computer\n"})
+        got, said = self.sent(d); self.assertEqual(got, {"ok.txt", "ok.md"}, said)
     def test_archives_and_other_packed_files(self):
         d = self.project(**{"ok.txt": "fine", "broken.zip": b"PK\x03\x04 oops", "a.7z": b"7z\xbc\xaf\x27\x1c1234", "a.rar": b"Rar!\x1a\x07", "log.gz": gzip.compress(b"about maple farm"), "fine.gz": gzip.compress(b"apples"),
                             "mail.eml": "Subject: x\nContent-Transfer-Encoding: base64\n\n" + base64.b64encode(b"Confidential\n\nhello").decode(), "old.doc": b"\xd0\xcf\x11\xe0" + "This is Confidential".encode("utf-16-le"),
