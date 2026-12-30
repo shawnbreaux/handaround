@@ -314,6 +314,41 @@ class T(unittest.TestCase):
         p = self.d.name + "/big"; open(p, "w").write("x" * 3000000); self.assertEqual(self.ask("local", "--file", p, "x").returncode, 2); self.assertEqual(self.ask("antigravity", "-h").returncode, 2)
     def test_local_is_told_its_part(self):
         self.ask("local", "short"); s = self.seen()["seen"][-1]; self.assertIn("runs on the user's own computer", s["system"]); self.assertEqual(s["user"], "short")
+    # --- what a review by another AI found on December 30, 2026
+    def test_files_that_pretend(self):
+        """Broken, shifted or packed in an old way: what cannot be read stays, and what can be read is looked into."""
+        d = self.project(**{"ok.txt": "x", "broken.txt.gz": b"\x1f\x8b\x08\x00oops", "broken.bz2": b"BZh9oops"}); long = ["This line says nothing of interest"] * 20
+        self.pdf(d + "/a.pdf", "Confidential", *long); open(d + "/shifted", "wb").write(b"\n \n" + open(d + "/a.pdf", "rb").read()); self.pdf(d + "/scan.pdf", "Page 1 of 10"); open(d + "/fake.pdf", "w").write("Confidential")
+        with tarfile.open(d + "/old.tar", "w", format=tarfile.USTAR_FORMAT) as t: i = tarfile.TarInfo("confidential.txt"); i.size = 1; t.addfile(i, io.BytesIO(b"x"))
+        raw = bytearray(open(d + "/old.tar", "rb").read()); raw[257:265] = b"\0" * 8; raw[148:156] = b" " * 8; raw[148:156] = b"%06o\0 " % sum(raw[:512]); open(d + "/old.tar", "wb").write(raw)
+        with zipfile.ZipFile(d + "/x.zip", "w") as z: z.writestr("mimetype", "x"); z.writestr("Confidential plan.png", "x")
+        with zipfile.ZipFile(d + "/pic.docx", "w") as z: z.writestr("[Content_Types].xml", "x"); z.writestr("word/media/for maple farm.png", "x")
+        got, said = self.sent(d); self.assertEqual(got, {"ok.txt"}, said); self.assertIn("confidential.txt", said)
+    def test_more_marks_in_office_files_and_mail(self):
+        d = self.project(**{"ok.txt": "x", "u.html": "<p>Confidential</p>".encode("utf-16"), "u.rtf": "{\\rtf1 for Maple\\u8209 ?Farm\\par}", "ok.eml": "From: a@b.c\nReceived: x\nTo: d@e.f\nSubject: apples\n\nhi",
+                            "s.eml": "Return-Path: x\nReceived: x\nReceived: y\nReceived: z\nDKIM: q\nX: y\nSensitivity: Company-Confidential\nSubject: x\n\nhi", "f.eml": "From: =?utf-8?B?%s?= <a@b.c>\n\nhi" % base64.b64encode(b"Maple Farm").decode()})
+        self.office(d + "/late.xlsx", {"xl/workbook.xml": "<s/>", "xl/sharedStrings.xml": "<sst>" + "".join("<si><t>word %d</t></si>" % i for i in range(40)) + "<si><t>CONFIDENTIAL</t></si></sst>"})
+        self.office(d + "/head.xlsx", {"xl/workbook.xml": "<s/>", "xl/Worksheets/sheet1.xml": "<x:headerFooter><x:oddHeader>&amp;LConfi&#100;ential</x:oddHeader></x:headerFooter>"}); self.office(d + "/tab.docx", {"word/document.xml": "<w:p><w:t>hand</w:t><w:tab/><w:t>off papers</w:t></w:p>"})
+        ole = b"\xd0\xcf\x11\xe0".ljust(512, b"\0"); open(d + "/lock.ppt", "wb").write(ole + (b"\0\0\xf6\x0f\x14\0\0\0\x14\0\0\0\xdf\xc4\xd1\xf3").ljust(1024, b"\0")); open(d + "/lock5.xls", "wb").write(ole + (b"\x09\x08\x08\0" + b"\0" * 8 + b"\x86\0\0\0" + b"\x2f\0\x04\0").ljust(1024, b"\0"))
+        got, said = self.sent(d); self.assertEqual(got, {"ok.txt", "ok.eml"}, said)
+    def test_folders_where_programs_keep_things(self):
+        d = self.d.name
+        for n in (".aws/config", ".kube/config", ".docker/config.json", "Plan.pages/Index/Document.iwa", "p/plan.numbers/preview.jpg"): os.makedirs(os.path.dirname(d + "/" + n), exist_ok=True); open(d + "/" + n, "w").write("x")
+        for n in (".aws", ".kube", ".docker", "Plan.pages", "p"): r = self.ask("antigravity", "--dir", d + "/" + n, "x"); self.assertEqual(r.returncode, 2, n)
+        os.makedirs(d + "/q/.git"); open(d + "/q/.git/config", "w").write("x"); os.symlink(".git/config", d + "/q/link"); r = self.ask("antigravity", "--dir", d + "/q", "x"); self.assertEqual(r.returncode, 2); self.assertIn("hidden", r.stderr); self.assertFalse(os.path.exists(d + "/log") and self.calls())
+        p = self.repo(); os.symlink(p, d + "/Maple Farm"); self.assertEqual(self.ask("antigravity", "--repo", d + "/Maple Farm", "x").returncode, 2)
+    def test_a_name_in_the_address_and_a_detail_in_the_question(self):
+        self.settings(careful_names=["blue barn"], careful_details=["price"]); r = self.ask("antigravity", "--url", "https://example.com/blue-barn", "is the price right?"); self.assertEqual(r.returncode, 2); self.assertIn("careful_names", r.stderr)
+    def test_unknown_page_names_are_not_fetched(self):
+        r = self.ask("antigravity", "--url", "http://intranet.invalid/x", "sum"); self.assertEqual(r.returncode, 7); self.assertIn("not known", r.stderr); self.assertEqual(self.calls(), [])
+    def test_follow_ups_that_cannot_be(self):
+        d = self.d.name; os.makedirs(d + "/g"); open(d + "/g/a.txt", "w").write("x"); self.ask("team", "--dir", d + "/g", "--job", "antigravity", "one", "--job", "local", "two"); j = json.load(open(self.runs()[-1] + "/run.json"))["jobs"]; self.assertEqual([bool(x["dir"]) for x in j], [True, False])
+        n = len(self.calls()); r = self.ask("team", "--follow", "last", "--job", "antigravity", "a", "--job", "antigravity", "b"); self.assertEqual(r.returncode, 2); self.assertIn("same conversation", r.stderr)
+        shutil.rmtree(d + "/g"); r = self.ask("antigravity", "--follow", "last", "more"); self.assertEqual(r.returncode, 2); self.assertIn("no such folder", r.stderr); self.assertEqual(len(self.calls()), n)
+        os.remove(self.runs()[-1] + "/1-antigravity.md"); r = self.ask("show"); self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("not kept", r.stdout)
+    def test_small_things(self):
+        self.assertEqual(self.ask("antigravity", "--deep", "--model", "m", "x").returncode, 2); self.settings(google_account="@example.com"); self.assertEqual(self.ask("antigravity", "x", FAKE_WHO="a@example.com.other.org").returncode, 4); self.assertEqual(self.ask("antigravity", "x").returncode, 0)
+        self.ask("local", "--model", "small:1b", "x"); self.assertIn("small:1b has left", self.ask("free").stdout)
     # --- what is inside files
     def office(self, path, parts, kind="document"):
         """A small office file: the parts that matter here, packed as Word, Excel and PowerPoint pack them."""

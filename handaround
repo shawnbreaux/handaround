@@ -179,7 +179,7 @@ SECRET = re.compile(
     SURE + r"|(?i:(?:password|passwd|api[_-]?key|access[_-]?key|secret|token)(?:_\w{1,30})?['\"]?\s*[=:]\s*['\"]?"
     r"(?![\w.]*[(\[])(?=[^\s'\"()\[\]{}$<>]*\d)[^\s'\"()\[\]{}$<>]{8,})"
     r"|\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@]{1,60}:[^\s/@${}<>]{6,60}@")          # an address with a password in it
-SURE_BYTES = re.compile(SURE.encode())
+SURE_TEXT = re.compile(SURE)
 # Files that hold secrets, going by their name.
 SECRET_FILE = re.compile(
     r"(^|/)([^/]*\.env(\..*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.my\.cnf|\.htpasswd|\.git-credentials"
@@ -188,6 +188,8 @@ SECRET_FILE = re.compile(
     r"|.*(secret|credential|password|token)[^/]*\.(json|ya?ml|toml|txt|ini|env))$", re.I)
 
 
+# Pages, Numbers and Keynote can keep a file as a folder with its text packed in a way of their own.
+APPLE_FILE = re.compile(r"\.(pages|numbers|key|keynote|template)/(index|data|metadata|preview|quicklook|buildversion)|\.iwa$", re.I)
 NOT_SHOWN = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")    # soft hyphens, spaces without a width and the like
 
 
@@ -208,6 +210,7 @@ PRIVATE_WORD = re.compile(any_word(SETTINGS["private_words"]) + "".join(
     "|" + r"[ .]".join(map(re.escape, re.sub(r"[\s_-]", "", w))) for w in SETTINGS["private_words"] if len(w) > 5), re.I)
 NEVER_ONLINE = re.compile(any_word(SETTINGS["never_online"]), re.I)
 CAREFUL_NAME = re.compile(any_word(SETTINGS["careful_names"]), re.I)
+LETTERS = not "".join(SETTINGS["private_words"] + SETTINGS["never_online"]).isascii()       # words with accents or in other letters
 CAREFUL_DETAIL = re.compile(r"[$€£] ?\d|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:%s)\b" % any_word(SETTINGS["careful_details"]), re.I)
 # A line that is only a mark, such as "Company confidential" at the foot of a page, and not a sentence about something.
 STAMP = re.compile(r"^\W*(?:[^\W\d_]+\W+){0,3}(?:%s)(?![^\W\d_])(?:\W+\w+){0,3}\W*$" % any_word(SETTINGS["private_words"]), re.I)
@@ -223,6 +226,8 @@ def named_private(name):
     name = plain(name.replace(os.sep, "/"))
     if SECRET_FILE.search(name):
         return "looks like a secret"
+    if APPLE_FILE.search(name):
+        return "part of a Pages, Numbers or Keynote file, which cannot be read"
     folders, _, last = name.rpartition("/")
     if PRIVATE_WORD.search(folders):
         return "in a folder that is private by its name"
@@ -250,7 +255,7 @@ def kept_back(name, path="", public=False):
     except Unread as e:
         return "" if public else "its text cannot be checked (%s)" % e
     except OSError:
-        return ""                                       # it cannot be read, so agy cannot read it either
+        return "" if public else "it cannot be opened"
 
 
 # ---- what is inside a file --------------------------------------------------------------------------------------
@@ -263,24 +268,25 @@ class Found(Exception):
 
 
 TAGS_LINE = re.compile(r"</(?:\w+:)?(?:p|h|h[1-6]|si|c|tr|t[dhc]|li|div|title|row|table-(?:cell|row))\s*>"
-                       r"|<(?:\w+:)?(?:br|cr|tab|s|line-break)\b[^<>]*>", re.I)
+                       r"|<(?:\w+:)?(?:br|cr|line-break)\b[^<>]*>", re.I)
+TAGS_SPACE = re.compile(r"<(?:\w+:)?(?:tab|s)(?:\s[^<>]*)?/>", re.I)        # a tab in Word, several spaces in OpenDocument
 TAGS_OTHER = re.compile(r"<[^<>]*>")
 TAGS_HIDDEN = re.compile(r"<(script|style)\b.*?</\1\s*>", re.I | re.S)
 MARKUP = re.compile(r"\.(x?html?|xml|svg|drawio|rels|vml|f?od[tsp]|opf|ncx)$", re.I)
 # Parts of an office file that hold marks and nothing else that matters here: headers, footers, title, labels, sheet names.
 MARK_PARTS = re.compile(r"(^|/)(header|footer|footnotes?Master)\d*\.xml$|(^|/)(docProps|docMetadata)/|(^|/)(meta|styles|workbook)\.xml$"
                         r"|(^|/)(slideMaster|slideLayout|notesMaster|handoutMaster)\d+\.xml$", re.I)
-SHEETS = re.compile(r"(^|/)xl/", re.I)
 PACKED = ((b"\x1f\x8b", gzip.open), (b"BZh", bz2.open), (b"\xfd7zXZ\0", lzma.open))
 CLOSED = ((b"7z\xbc\xaf\x27\x1c", "a 7z archive"), (b"Rar!", "a RAR archive"), (b"\x28\xb5\x2f\xfd", "a zstd archive"))
 
 
 def without_tags(text):
     """Text out of markup. Word cuts words in pieces, <t>Conf</t><t>idential</t>, so most tags leave nothing behind."""
-    return unescape(TAGS_OTHER.sub("", TAGS_LINE.sub("\n", TAGS_HIDDEN.sub("\n", text))))
+    return unescape(TAGS_OTHER.sub("", TAGS_SPACE.sub(" ", TAGS_LINE.sub("\n", TAGS_HIDDEN.sub("\n", text)))))
 
 
 def without_rtf(text):
+    text = re.sub(r"\\u(-?\d{1,5}) ?\??", lambda m: chr(int(m.group(1)) % 65536), text)
     text = re.sub(r"\\'([0-9a-fA-F]{2})", lambda m: bytes([int(m.group(1), 16)]).decode("cp1252", "replace"), re.sub(r"[\r\n]", "", text))
     return re.sub(r"\\[a-z]+-?\d* ?|\\\*|[{}]", "", re.sub(r"\\(?:par|line|cell|row|page|tab)\b ?", "\n", text))
 
@@ -306,47 +312,55 @@ class Lines:
                 raise Found("marked as private inside")
 
 
+def reader(piece):
+    """What turns the bytes of a file into text, going by its first piece."""
+    if piece[:4] in (b"\xff\xfe\0\0", b"\0\0\xfe\xff"):
+        name = "utf-32"
+    elif piece[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        name = "utf-16"
+    else:
+        try:
+            codecs.getincrementaldecoder("utf-8")().decode(piece)      # a letter cut in two at the end is no fault
+            name = "utf-8"
+        except ValueError:
+            name = "cp1252"                                 # what Windows programs wrote before
+    return codecs.getincrementaldecoder(name)("replace").decode
+
+
 def look_at_text(name, f, room, lines=None, view=None, everywhere=False, settings=False):
     """Read a file in pieces, so that a large one does not fill memory, and raise Found at a key or a word that must not go out.
 
     view turns a piece into plain text (markup, RTF); both are looked at. lines looks for marks. everywhere: a private word
     counts wherever it stands.
     """
-    decode = codecs.getincrementaldecoder("utf-8")("replace").decode
-    raw, shown, open_tag = b"", "", ""
+    decode, raw, shown, open_tag = None, b"", "", ""
     while True:
         piece = f.read(LOOK_BYTES)
         room[0] -= len(piece)
         if room[0] < 0:
             raise Unread("more than %d MB inside" % (MAX_INSIDE >> 20))
-        # What a tail keeps is for things that lie across two pieces. UTF-16, as in old Word files, has a zero in every letter.
-        raw = raw[-400:] + piece
-        forms = [raw, raw.replace(b"\0", b"")] if b"\0" in piece else [raw]
-        new = decode(piece, not piece) if view or lines else ""
+        decode = decode or reader(piece)
+        new = decode(piece, not piece).replace("\0", "")
         if view:
             new = open_tag + new
             cut = len(new) if not piece else max(new.rfind("<"), new.rfind("\\")) if len(new) < 2 * LOOK_BYTES else len(new)
             cut = len(new) if cut < 0 else cut
             new, open_tag = view(new[:cut]), new[cut:]
-        elif b"\0" in piece:
-            new = new.replace("\0", "")
-        for b in forms:
-            if SURE_BYTES.search(b):
+        # What a tail keeps is for things that lie across two pieces.
+        raw, shown = raw[-400:] + piece, plain(shown[-400:] + new)
+        texts = []
+        if view or LETTERS and not raw.isascii():           # the marks around the text too, and text of another kind in it
+            texts += [raw.decode("utf-8", "replace"), raw.decode("cp1252", "replace")]
+        if everywhere and b"\0" in piece:                   # old Word files keep text in this way, at any place
+            texts += [raw[n:].decode("utf-16-le", "replace") for n in (0, 1)]
+        for text in [shown] + [plain(t) for t in texts]:
+            if SURE_TEXT.search(text):
                 raise Found("holds a key")
-            text = plain(b.decode("utf-8", "replace"))
             if settings and SECRET.search(text):
                 raise Found("a settings file with a password in it")
-            if NEVER_ONLINE.search(text) or "\ufffd" in text and NEVER_ONLINE.search(b.decode("cp1252", "replace")):
+            if NEVER_ONLINE.search(text):
                 raise Found("has a word from never_online in it")
             if everywhere and PRIVATE_WORD.search(text):
-                raise Found("marked as private inside")
-        if view:
-            shown = plain(shown[-400:] + new)
-            if NEVER_ONLINE.search(shown):
-                raise Found("has a word from never_online in it")
-            if SURE_BYTES.search(shown.encode("utf-8", "replace")):
-                raise Found("holds a key")
-            if everywhere and PRIVATE_WORD.search(shown):
                 raise Found("marked as private inside")
         if lines:
             lines.add(plain(new), not piece)
@@ -360,9 +374,37 @@ def look_into(name, f, room, depth):
         look(name, f, room, depth)
     except Found as e:
         return str(e)
-    except (zipfile.BadZipFile, tarfile.TarError, zlib.error, lzma.LZMAError, EOFError, NotImplementedError, RuntimeError):
+    except (zipfile.BadZipFile, tarfile.TarError, zlib.error, lzma.LZMAError, EOFError, OSError, NotImplementedError,
+            RuntimeError, LookupError, ValueError):
         raise Unread("damaged, or packed in a way that is not known here")
     return ""
+
+
+def clear(header):
+    """A line of a mail's head as plain text."""
+    return " ".join("".join(t.decode(c if c and c != "unknown-8bit" else "utf-8", "replace") if isinstance(t, bytes) else t
+                            for t, c in email.header.decode_header(header or "")).split())
+
+
+def is_pdf(name, head):
+    """A PDF may have a few signs in front of its own first ones."""
+    return name.lower().endswith(".pdf") or head.lstrip(b"\xef\xbb\xbf \t\r\n\0").startswith(b"%PDF-")
+
+
+def locked(whole):
+    """True for an office file from before 2007 with a password, and for a newer one, which is kept in the old shape then."""
+    if "EncryptedPackage".encode("utf-16-le") in whole or b"\0\0\xf6\x0f\x14\0\0\0\x14\0\0\0\xdf\xc4\xd1\xf3" in whole:     # new; PowerPoint
+        return True
+    for n in range(512, len(whole) - 22, 512):
+        if whole[n:n + 2] == b"\xec\xa5" and whole[n + 11] & 1:                     # Word: a bit in its first record
+            return True
+        if whole[n] == 9 and whole[n + 1] in (0, 2, 4, 8) and whole[n + 2] in (4, 6, 8, 16) and not whole[n + 3]:
+            at = n                                          # Excel: a record 2F among the first few
+            for _ in range(6):
+                if whole[at:at + 2] == b"\x2f\0":
+                    return True
+                at += 4 + int.from_bytes(whole[at + 2:at + 4], "little")
+    return False
 
 
 def look(name, f, room, depth):
@@ -379,35 +421,32 @@ def look(name, f, room, depth):
         if head.startswith(sign):
             with opener(f) as g:
                 return look(re.sub(r"\.(gz|bz2|xz)$|(?<=\.t)[gx]z$", "", name, flags=re.I), io.BufferedReader(g), room, depth + 1)
-    if head[257:262] == b"ustar":
+    if head[257:262] == b"ustar" or name.lower().endswith(".tar"):
         with tarfile.open(fileobj=f) as t:
             for m in t:
                 if m.isfile():
                     look_in_part(m.name, t.extractfile(m), room, depth)
         return None
-    if head.startswith(b"%PDF-"):
+    if is_pdf(name, head):
         look_at_text(name, f, room)
         f.seek(0)
         return look_in_pdf(f)
     if head.startswith(b"\xd0\xcf\x11\xe0"):             # Word, Excel and Outlook before 2007, and any locked office file
         whole = f.read(MAX_COPY_FILE)
         f.seek(0)
-        # Word before 2007 sets a bit for a password 11 bytes into its text; Excel puts a record 2F after its first one.
-        if "EncryptedPackage".encode("utf-16-le") in whole or any(
-                whole[n:n + 2] == b"\xec\xa5" and whole[n + 11] & 1
-                or whole[n:n + 4] == b"\x09\x08\x10\x00" and whole[n + 20:n + 22] == b"\x2f\x00" for n in range(512, len(whole) - 22, 512)):
+        if locked(whole):
             raise Unread("locked with a password")
         return look_at_text(name, f, room, everywhere=True)
     if name.lower().endswith(".eml"):
         mail = email.message_from_bytes(f.read(MAX_COPY_FILE))
-        subject = "".join(t.decode(c or "utf-8", "replace") if isinstance(t, bytes) else t
-                          for t, c in email.header.decode_header(mail.get("Subject") or ""))
-        look_at_text(name, io.BytesIO(subject.encode("utf-8", "replace")), room, Lines(10))
+        # Names and subjects with accents are written in a code of their own. "Sensitivity" is a mail program's own mark.
+        told = "\n".join(clear(mail.get(h)) for h in ("Subject", "Sensitivity", "From", "To", "Cc", "Reply-To"))
+        look_at_text(name, io.BytesIO(told.encode("utf-8", "replace")), room, Lines(2))
         for part in mail.walk():
             body = part.get_payload(decode=True)
             if body:
                 kind = ".html" if part.get_content_type() == "text/html" else ".txt"
-                look_in_part(part.get_filename() or "part" + kind, io.BytesIO(body), room, depth)
+                look_in_part(clear(part.get_filename()) or "part" + kind, io.BytesIO(body), room, depth)
         f.seek(0)
     rtf = head.startswith(b"{\\rtf")
     view = without_rtf if rtf else without_tags if MARKUP.search(name) else None
@@ -444,16 +483,18 @@ def look_in_zip(f, room, depth):
                 raise Unread("locked with a password")
             if i.file_size > room[0]:
                 raise Unread("more than %d MB inside" % (MAX_INSIDE >> 20))
+            why = named_private(i.filename)
+            if why:
+                raise Found("holds %s: %s" % (i.filename, why))
             if not office:
                 look_in_part(i.filename, z.open(i), room, depth)
             elif i.filename.lower().endswith((".xml", ".rels", ".vml", ".xhtml", ".html", ".opf", ".ncx")):
-                sheet = SHEETS.search(i.filename)
                 with z.open(i) as part:
-                    look_at_text(i.filename, part, room, Lines(10, 0 if sheet else ANY), without_tags, bool(MARK_PARTS.search(i.filename)))
-                if sheet and "/worksheets/" in i.filename:     # what is printed above and below a sheet
+                    look_at_text(i.filename, part, room, Lines(10, ANY), without_tags, bool(MARK_PARTS.search(i.filename)))
+                if "/worksheets/" in i.filename.lower():     # what is printed above and below a sheet
                     with z.open(i) as part:
-                        ends = re.findall(r"<headerFooter.*?</headerFooter>", part.read().decode("utf-8", "replace"), re.S)
-                    if PRIVATE_WORD.search(plain(" ".join(ends))):
+                        ends = re.findall(r"<(?:\w+:)?headerFooter.*?</(?:\w+:)?headerFooter>", part.read().decode("utf-8", "replace"), re.S | re.I)
+                    if PRIVATE_WORD.search(plain(unescape(" ".join(ends)))):
                         raise Found("marked as private inside")
             else:                                             # a picture, or a file put into the document
                 with z.open(i) as part:
@@ -484,16 +525,18 @@ def look_in_pdf(f):
         for tool in tools:
             rc, out = tracked(tool, 120)
             text = plain(out.decode("utf-8", "replace")) if not rc else ""
-            if len(re.findall(r"\w", text)) >= 8:
+            # A scan can have a page number in letters. A page counts as read with at least 12 letters on it.
+            pages = [len(re.findall(r"[^\W\d_]", page)) >= 12 for page in text.rstrip("\f\n").split("\f")]
+            if sum(pages) * 2 >= len(pages):
                 break
         else:
-            raise Unread("a PDF without text in it, such as a scan, or a locked one")
+            raise Unread("a PDF with little or no text in it, such as a scan, or a locked one")
     finally:
         if os.path.exists(path):
             os.remove(path)
     if NEVER_ONLINE.search(text):
         raise Found("has a word from never_online in it")
-    if SURE_BYTES.search(text.encode("utf-8", "replace")):
+    if SURE_TEXT.search(text):
         raise Found("holds a key")
     for n, page in enumerate(text.split("\f")):
         lines = [l for l in page.splitlines() if l.strip()]
@@ -516,6 +559,8 @@ def folder_allowed(path):
     path = plain(path)
     if NEVER_ONLINE.search(path) or PRIVATE_WORD.search(path) or CAREFUL_NAME.search(path):
         raise Failed(2, "a private folder, going by its name; not shown to Antigravity")
+    if SECRET_FILE.search(path.rstrip("/") + "/x"):
+        raise Failed(2, "a folder where programs keep keys; not shown to Antigravity")
 
 
 out_lock = threading.Lock()    # one job prints at a time
@@ -617,7 +662,8 @@ def agy_account(agy):
     rc, text = small([agy, "login", "--status"])
     if rc != 0:
         raise Failed(4, "Antigravity is signed out (sign in with: agy login)")
-    if SETTINGS["google_account"].lower() not in text.lower():
+    # "@example.com" must not fit "@example.com.another.org".
+    if SETTINGS["google_account"] and not re.search(re.escape(SETTINGS["google_account"]) + r"(?![\w-]|\.\w)", text, re.I):
         raise Failed(4, "Antigravity is signed in to another account than %s; not used" % SETTINGS["google_account"])
 
 
@@ -626,7 +672,7 @@ def at_home(host):
     try:
         found = {a[4][0].split("%")[0] for a in socket.getaddrinfo(host, None)}
     except (OSError, UnicodeError):
-        return host.lower() == "localhost" or host.lower().endswith((".local", ".localhost", ".ts.net"))
+        return True                                         # behind a company's proxy such a name can be one of its own
     return any(not ip_address(a).is_global for a in found)
 
 
@@ -658,21 +704,23 @@ def fetch_page(n, url, folder, notes):
     raw = os.path.join(TMP, "raw.%d" % n)
     if not PAGES_ANYWHERE and at_home(urllib.parse.urlsplit(url).hostname or ""):
         notes[n] = "- NOT FETCHED (not allowed)"          # the address itself is not told either
-        say("handaround: not fetched, it is inside your own network: " + url, err=True)
+        say("handaround: not fetched, it is inside your own network, or its name is not known: " + url, err=True)
         return
     notes[n] = "- NOT FETCHED (the site refused or failed): " + url
     # -g: an address is one address; without it curl reads {a,b} as two, and only one was checked above.
     rc, out = tracked(["curl", "-g", "-fsSL", "--proto", "=http,https", "--proto-redir", "=http,https",
                        "--max-filesize", "30000000", "-m", "45", "-A", "Mozilla/5.0", "-o", raw,
-                       "-w", "%{url_effective}\n%{content_type}", "--", url], 60)
+                       "-w", "%{url_effective}\n%{content_type}\n%{remote_ip}", "--", url], 60)
     # A site can send the call on to an address at home; what came from there is thrown away.
-    end, _, kind = out.decode("utf-8", "replace").partition("\n")
+    end, kind, came_from = (out.decode("utf-8", "replace").split("\n") + ["", ""])[:3]
+    through = any(ENV(n) for n in ("http_proxy", "https_proxy", "all_proxy", "HTTPS_PROXY", "ALL_PROXY"))      # then it is the proxy's
     if rc or not os.path.exists(raw) or not os.path.getsize(raw) \
-            or not PAGES_ANYWHERE and at_home(urllib.parse.urlsplit(end).hostname or ""):
+            or not PAGES_ANYWHERE and (at_home(urllib.parse.urlsplit(end).hostname or "")
+                                                     or came_from and not through and at_home(came_from)):
         say("handaround: could not fetch " + url, err=True)
         return
     with open(raw, "rb") as f:
-        pdf = f.read(5) == b"%PDF-"
+        pdf = is_pdf("", f.read(512))
     name = "page%d.%s" % (n, "pdf" if pdf else "txt")
     if "html" in kind.lower() and not pdf:
         with open(raw, encoding="utf-8", errors="replace") as f:
@@ -698,12 +746,15 @@ def copy_files(root, names, folder, strict):
         src = os.path.join(root, name)
         real = os.path.realpath(src)
         inside = real.startswith(os.path.join(root, ""))
+        if strict and inside and any(map(SKIP_DIRS.match, os.path.relpath(real, root).split(os.sep))):
+            raise Failed(2, "a link to something hidden: %s. Not sent to Google" % name)
         if strict and not inside:
             raise Failed(2, "a link to outside the folder: %s. Not sent to Google" % name)
         # Not through links: one can point outside the project. In a folder, a link to a file in the same folder is fine.
         if not name or not os.path.isfile(src) or not strict and real != src:
             continue
-        why = kept_back(name, src) or (named_private(os.path.relpath(real, root)) if inside else "")
+        # The name of the folder itself counts too: .docker/config.json, asked for as --dir .docker.
+        why = kept_back(name, src) or named_private(os.path.join(os.path.basename(root), name)) or (named_private(os.path.relpath(real, root)) if inside else "")
         if why and strict:
             raise Failed(2, "%s: %s. Not sent to Google: use --repo, which leaves such files out" % (why, name))
         size = os.path.getsize(src)
@@ -728,6 +779,7 @@ def copy_project(repo, folder):
     if rc:
         raise Failed(2, "not a Git project: " + repo)
     root = os.path.realpath(os.fsdecode(top.rstrip(b"\n")))
+    folder_allowed(os.path.abspath(repo))
     folder_allowed(root)
     rc, names = tracked(["git", "-c", "core.fsmonitor=false", "-C", root, "ls-files", "-z"], 60)
     if not copy_files(root, map(os.fsdecode, names.split(b"\0") if not rc else []), folder, False):
@@ -864,7 +916,7 @@ def agy_turn(agy, question, folder, model, job, deadline):
         raise Failed(6, "Antigravity gave no whole answer within %d s" % LIMIT_S, partial)
     if final.get("status") == "SUCCESS" and answer:
         # A plan file instead of an answer: seen even for sorting three words.
-        if "implementation_plan.md" in answer and len(answer) < 3000:
+        if re.search(r"\]\([^)]*implementation_plan\.md", answer) or "implementation_plan.md" in answer and len(answer) < 400:
             return "", "it wrote a plan"
         if "auto-denied" in said:               # it answered all the same, but perhaps without what it was after
             say("handaround: Antigravity was refused a command or a write and answered without it: check for gaps", err=True)
@@ -1412,25 +1464,23 @@ def make_job(ai, question, opts):
         raise Failed(2, "no question given")
     follow = ""
     if ai == "antigravity":
-        may_be_sent(question)
         if len(question.encode()) > 200000:
             raise Failed(2, "the question is too long to pass on: put the text in a folder and use --dir")
-        for folder in (opts["dir"], opts["repo"]):
-            if folder and not os.path.isdir(folder):
-                raise Failed(2, "no such folder: " + folder)
-        for u in opts["urls"]:
-            may_be_sent(u)
+        may_be_sent("\n".join([question] + opts["urls"]))         # together: a name in one and a detail in the other
         talk = followed("antigravity", opts)
         if talk:
             follow = talk[2]["conversation"]
             # The same files again, unless others are named. The conversation still holds what it read of web pages.
             if not (opts["dir"] or opts["repo"] or opts["urls"]):
                 opts["dir"], opts["repo"] = talk[2].get("dir") or "", talk[2].get("repo") or ""
+        for folder in (opts["dir"], opts["repo"]):
+            if folder and not os.path.isdir(folder):
+                raise Failed(2, "no such folder: " + folder)
     else:
         talk = followed("local", opts)
         follow = talk[:2] if talk else ""
-    return {"ai": ai, "question": question, "dir": os.path.abspath(opts["dir"]) if opts["dir"] else "",
-            "repo": os.path.abspath(opts["repo"]) if opts["repo"] else "", "work": "", "told": "",
+    seen = {k: os.path.abspath(opts[k]) if opts[k] and ai == "antigravity" else "" for k in ("dir", "repo")}
+    return {"ai": ai, "question": question, "dir": seen["dir"], "repo": seen["repo"], "work": "", "told": "",
             "model": opts["model"], "deep": opts["deep"], "think": opts["think"], "follow": follow}
 
 
@@ -1469,6 +1519,8 @@ def parse(args):
         else:
             words.append(a)
         i += 1
+    if opts["deep"] and opts["model"]:
+        raise Failed(2, "--deep and --model both name a model: use one of them")
     if opts["dir"] and (opts["repo"] or opts["urls"]):
         raise Failed(2, "--dir cannot be used together with --url or --repo")
     if len(opts["urls"]) > MAX_PAGES:
@@ -1596,9 +1648,16 @@ def main(args):
     if what == "check":
         return check()
     if what == "free":
-        model, size = local_model()
-        ollama_json("/api/generate", {"model": model, "keep_alive": 0}, 30)
-        say("%s has left memory." % model)
+        used = {local_model()[0]}                           # and any other that a kept run has used
+        for rid in run_ids():
+            try:
+                used.update(j.get("model") for j in load_run(rid)[1]["jobs"] if j["ai"] == "local")
+            except (Failed, KeyError, TypeError):
+                pass
+        loaded = [m.get("name") for m in ollama_json("/api/ps").get("models", []) if m.get("name") in used]
+        for model in loaded or [local_model()[0]]:
+            ollama_json("/api/generate", {"model": model, "keep_alive": 0}, 30)
+            say("%s has left memory." % model)
         return 0
     if what == "list":
         for rid in run_ids()[-20:]:
@@ -1612,8 +1671,12 @@ def main(args):
     if what == "show":
         rid, info = load_run(rest[0] if rest else "")
         for n, j in enumerate(info["jobs"], 1):
-            with open(os.path.join(RUNS, rid, "%d-%s.md" % (n, j["ai"])), encoding="utf-8") as f:
-                say("===== job %d, %s =====\n%s" % (n, j["ai"], f.read()))
+            try:
+                with open(os.path.join(RUNS, rid, "%d-%s.md" % (n, j["ai"])), encoding="utf-8") as f:
+                    text = f.read()
+            except OSError:
+                text = "(this answer was not kept)"
+            say("===== job %d, %s =====\n%s" % (n, j["ai"], text))
         return 0
     if what == "forget":
         if len(rest) != 1 or rest[0] not in run_ids():
@@ -1649,7 +1712,11 @@ def main(args):
     if opts["follow"]:
         opts["team"] = what == "team"
         find_followed(opts, (ALSO.get(what, what),) if what != "team" else ("antigravity", "local"))
-    return run([make_job(ai, q, opts) for ai, q in asks], opts)
+    jobs = [make_job(ai, q, opts) for ai, q in asks]
+    talks = [j["follow"] for j in jobs if j["ai"] == "antigravity" and j["follow"]]
+    if len(talks) > len(set(talks)):
+        raise Failed(2, "two jobs would go on with the same conversation at once: ask one after the other, or in one question")
+    return run(jobs, opts)
 
 
 if __name__ == "__main__":

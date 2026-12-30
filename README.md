@@ -89,9 +89,9 @@ It checks this by itself, before anything goes out:
   - in Word, Excel, PowerPoint and OpenDocument files: at the top, in headers, footers, watermarks, sheet names, slides and labels,
   - in PDF files: at the top, and at the top or foot of any page.
 - **Anything with a word from `never_online`,** a list that starts empty. A client's or a project's name fits there. It counts anywhere in a question, a name or a file.
-- **Files it can't read:** scans without text, locked files, 7z and RAR archives, Pages, Numbers and Keynote files. Nobody can say what is in them, so they stay.
+- **Files it can't read:** scans without text, damaged and locked files, 7z and RAR archives, Pages, Numbers and Keynote files. Nobody can say what is in them, so they stay.
 - **Questions with a password or key in them.**
-- **Web pages inside your own network.**
+- **Web pages inside your own network,** and pages whose name your computer cannot look up.
 - **Any question or file given to the local model.**
 
 With `--repo` such files are left out of the copy, and it says which ones. With `--dir` or `--file` it stops and sends nothing. The project's Git history is never copied.
@@ -134,13 +134,14 @@ With no `local_models` it takes the largest chat model that leaves 6 GB of your 
 
 | | How |
 |---|---|
-| The script itself | 83 tests with stand-ins for both AIs, on Linux with Python 3.9, 3.11, 3.12, 3.13 and 3.14 |
+| The script itself | 90 tests with stand-ins for both AIs, on Linux with Python 3.9, 3.11, 3.12, 3.13 and 3.14 |
 | The steps under "Set it up" | Followed in an empty home folder on Linux, with no helper, with only a local model and with only Antigravity (stand-ins) |
-| On a Mac, December 29, 2026 | All of the tests of that day with Python 3.9, then a run with the real helpers on made-up text: Antigravity, and Qwen (`qwen4:35b-a3b`) in Ollama 0.40 |
-| What that run showed | Qwen found 29 of 32 planted mistakes in small pieces of code and 6 of 6 facts for a summary, and got two follow-up questions right. It found a line at the top of a text of 95,000 characters. Antigravity found 4 of 4 mistakes in a small project, and the settings file with a password in it was held back. One run, so take it as "it works", not as a score |
+| On a Mac, December 30, 2026 | The tests of that morning with Python 3.9, `setup --claude` and `--undo` in an empty home folder, then a run with the real helpers on made-up text: Antigravity, and Qwen (`qwen4:35b-a3b`) in Ollama 0.40 |
+| What that run showed | Antigravity found 4 of 4 mistakes in a small project. A Word and a PDF file with "Confidential" inside and a settings file with a password stayed on the Mac; a PDF without a mark went along. Qwen found 13 of 16 planted mistakes and 6 of 6 facts for a summary, got two follow-up questions right and found a line at the top of a text of 95,000 characters. One run, so take it as "it works", not as a score |
+| A review by another AI | Antigravity read the whole script on December 30, 2026, with the question how something private could still get out. It named 25 points. The real ones are fixed, each with a test |
 | Large AIs | On December 29, 2026, a code review and a follow-up with each of gpt-oss 120b, Qwen3-Coder-Next 80b, Ripple Preview 65b and DeepSeek-R1 70b, on a rented 80 GB card. All eight answers came back. Ripple took seven minutes for its review |
 | Which AI finds the most mistakes | Eleven AIs, 439 planted mistakes: [the results](docs/which-ai.md). With `--think`, gpt-oss 120b found 92%, Qwen3.8 27b 90% and Qwen4 35b 87% |
-| **Not tested yet** | `setup` on a Mac, Windows, very small computers |
+| **Not tested yet** | Windows, very small computers |
 
 Run the tests yourself with `python3 tests/run_all.py`. They use stand-ins, so they need no account, no model and no network. `python3 tests/real_trial.py` asks your real helpers, on made-up text only, and takes a few minutes.
 
